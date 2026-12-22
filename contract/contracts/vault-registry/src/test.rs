@@ -4915,6 +4915,8 @@ fn full_workflow_emits_exactly_the_documented_events() {
     record(&env, &client, &mut observed);
     client.settle_payment(&settler, &workflow_receipt); // -> "settle"
     record(&env, &client, &mut observed);
+    client.claim_balance(&bob, &None, &1i128); // -> "claimed" (creator remainder accrued on settle)
+    record(&env, &client, &mut observed);
     client.set_refund_window(&admin2, &(2 * DAY_IN_LEDGERS)); // -> "refwin"
     record(&env, &client, &mut observed);
     client.record_creator_refund(
@@ -9853,7 +9855,7 @@ fn storage_key_variant(env: &Env, key: &DataKey) -> Symbol {
 /// Every `DataKey` variant, with the name and arity it must keep across
 /// upgrades. Adding a variant means adding a row here — the exhaustive match in
 /// `storage_key_migration_covers_every_variant` will not compile until you do.
-fn storage_key_wire_contract(env: &Env) -> [(DataKey, &'static str, u32); 50] {
+fn storage_key_wire_contract(env: &Env) -> [(DataKey, &'static str, u32); 51] {
     let id = String::from_str(env, "migkey");
     let who = Address::generate(env);
     [
@@ -9921,6 +9923,7 @@ fn storage_key_wire_contract(env: &Env) -> [(DataKey, &'static str, u32); 50] {
         (DataKey::RefundWindow, "RefundWindow", 1),
         (DataKey::PaymentRecipient(id.clone()), "PaymentRecipient", 2),
         (DataKey::MetadataPointers(id.clone()), "MetadataPointers", 2),
+        (DataKey::MetadataRevisions(id.clone()), "MetadataRevisions", 2),
         (DataKey::RecoveryAdmin, "RecoveryAdmin", 1),
         (DataKey::FlagModerator(id.clone()), "FlagModerator", 2),
         (DataKey::CreatorEarnings(who.clone()), "CreatorEarnings", 2),
@@ -9984,7 +9987,7 @@ fn storage_key_migration_covers_every_variant() {
     let contract = storage_key_wire_contract(&env);
     assert_eq!(
         contract.len(),
-        50,
+        51,
         "storage_key_wire_contract must list every DataKey variant"
     );
 
@@ -10030,6 +10033,7 @@ fn storage_key_migration_covers_every_variant() {
             DataKey::RefundWindow => "RefundWindow",
             DataKey::PaymentRecipient(_) => "PaymentRecipient",
             DataKey::MetadataPointers(_) => "MetadataPointers",
+            DataKey::MetadataRevisions(_) => "MetadataRevisions",
             DataKey::RecoveryAdmin => "RecoveryAdmin",
             DataKey::FlagModerator(_) => "FlagModerator",
             DataKey::CreatorEarnings(_) => "CreatorEarnings",
@@ -11605,6 +11609,9 @@ include!("test/payment_idempotency.rs");
 include!("test/partial_refunds.rs");
 include!("test/stellar_wave_804_805_806_808.rs");
 include!("test/leases.rs");
+include!("test/state_machine_proptest.rs");
+include!("test/input_bounds.rs");
+include!("test/subscriptions.rs");
 include!("test/lease_fee_protection.rs");
 include!("test/cursor_paging.rs");
 include!("test/payment_listing.rs");
@@ -11627,3 +11634,12 @@ include!("test/attestation_hash_memoization.rs");
 include!("test/scheduled_pause.rs");
 include!("test/top_tags.rs");
 include!("test/metadata_pointers.rs");
+include!("test/registry_diagnostics.rs");
+include!("test/metadata_revisions.rs");
+include!("test/auth_matrix.rs");
+include!("test/budget_benchmarks.rs");
+include!("test/event_golden.rs");
+include!("test/state_migration.rs");
+include!("test/lifecycle_matrix.rs");
+include!("test/multisig_governance.rs");
+include!("test/wasm_upgrade.rs");

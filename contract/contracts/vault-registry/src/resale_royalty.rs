@@ -21,9 +21,9 @@
 //! `RESOURCE_SCHEMA_VERSION`) stays unchanged and resources that never opt in
 //! preserve 100 % backwards-compatible transfer behavior.
 
-use soroban_sdk::{contracttype, symbol_short, Address, Env, String};
+use soroban_sdk::{contracttype, Address, Env, String};
 
-use crate::{AuxKey, Error, VaultRegistry, FEE_BPS_DENOM, MAX_PRICE};
+use crate::{AuxKey, Error, VaultRegistry, MAX_PRICE};
 
 /// Upper bound on creator opt-in resale royalty in basis points: 10 % (1,000 bp).
 pub const MAX_RESALE_ROYALTY_BPS: u32 = 1_000;
@@ -103,11 +103,13 @@ pub struct ResaleRoyaltyUpdated {
 }
 
 /// Exact integer floor calculation matching `fee_split_preview.rs`.
-pub(crate) fn compute_fee(basis_amount: i128, royalty_bps: u32) -> i128 {
+pub(crate) fn compute_fee(basis_amount: i128, royalty_bps: u32) -> Result<i128, Error> {
     if basis_amount <= 0 || royalty_bps == 0 {
-        return 0;
+        return Ok(0);
     }
-    basis_amount.saturating_mul(i128::from(royalty_bps)) / i128::from(FEE_BPS_DENOM)
+    crate::fee_split_preview::bps_of(basis_amount, royalty_bps)
+pub(crate) fn compute_fee(basis_amount: i128, royalty_bps: u32) -> i128 {
+    crate::math::royalty_fee(basis_amount, royalty_bps)
 }
 
 /// Configure, update, or clear (`royalty_bps == 0`) opt-in resale royalty for
@@ -172,7 +174,7 @@ pub(crate) fn set(
     };
 
     env.events().publish(
-        (symbol_short!("setresroy"), id.clone()),
+        (crate::events::TOPIC_SETRESROY, id.clone()),
         ResaleRoyaltyUpdated {
             id,
             original_creator,
@@ -228,12 +230,14 @@ pub(crate) fn preview(
 
     let (royalty_bps, royalty_amount, recipient) = match cfg {
         Some(c) if c.royalty_bps > 0 => {
-            let fee = compute_fee(basis_amount, c.royalty_bps);
+            let fee = compute_fee(basis_amount, c.royalty_bps)?;
             (c.royalty_bps, fee, Some(c.recipient))
         }
         _ => (0, 0, None),
     };
-    let seller_remainder = basis_amount.saturating_sub(royalty_amount);
+    let seller_remainder = basis_amount
+        .checked_sub(royalty_amount)
+        .ok_or(Error::TotalFeeTooHigh)?;
 
     Ok(ResaleRoyaltyPreview {
         id,
@@ -289,7 +293,7 @@ pub(crate) fn on_ownership_transfer(
     previous_owner: &Address,
     new_owner: &Address,
     basis_amount: i128,
-) {
+) -> Result<(), Error> {
     let orig_key = AuxKey::OriginalCreator(id.clone());
     let original_creator: Address = match env.storage().persistent().get(&orig_key) {
         Some(stored) => {
@@ -306,7 +310,7 @@ pub(crate) fn on_ownership_transfer(
     let cfg_key = AuxKey::ResaleRoyalty(id.clone());
     let cfg: Option<ResaleRoyaltyConfig> = env.storage().persistent().get(&cfg_key);
     let Some(cfg) = cfg else {
-        return;
+        return Ok(());
     };
     VaultRegistry::bump_persistent(env, &cfg_key);
 
@@ -316,10 +320,10 @@ pub(crate) fn on_ownership_transfer(
         || *new_owner == original_creator
         || *new_owner == cfg.recipient
     {
-        return;
+        return Ok(());
     }
 
-    let royalty_amount = compute_fee(basis_amount, cfg.royalty_bps);
+    let royalty_amount = compute_fee(basis_amount, cfg.royalty_bps)?;
     let ledger = env.ledger().sequence();
 
     let sum_key = AuxKey::ResaleRoyaltySummary(id.clone());
@@ -334,8 +338,14 @@ pub(crate) fn on_ownership_transfer(
             last_basis_amount: 0,
             last_ledger: 0,
         });
-    sum.total_captured = sum.total_captured.saturating_add(royalty_amount);
-    sum.resale_count = sum.resale_count.saturating_add(1);
+    sum.total_captured = sum
+        .total_captured
+        .checked_add(royalty_amount)
+        .ok_or(Error::TotalFeeTooHigh)?;
+    sum.resale_count = sum
+        .resale_count
+        .checked_add(1)
+        .ok_or(Error::CountOverflow)?;
     sum.last_royalty_amount = royalty_amount;
     sum.last_basis_amount = basis_amount;
     sum.last_ledger = ledger;
@@ -343,7 +353,7 @@ pub(crate) fn on_ownership_transfer(
     VaultRegistry::bump_persistent(env, &sum_key);
 
     env.events().publish(
-        (symbol_short!("resaleroy"), id.clone()),
+        (crate::events::TOPIC_RESALEROY, id.clone()),
         ResaleRoyaltyCaptured {
             id: id.clone(),
             from: previous_owner.clone(),
@@ -355,4 +365,5 @@ pub(crate) fn on_ownership_transfer(
             ledger,
         },
     );
+    Ok(())
 }

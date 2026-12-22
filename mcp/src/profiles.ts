@@ -9,15 +9,32 @@
  */
 
 import { redactSecrets } from "./redaction.js";
+import { isSealedWallet, type SealedSecret } from "./secretStore.js";
 
 export interface AgentWallet {
   publicKey: string;
   secretKey: string;
 }
 
-/** One named identity: its wallet and (optionally) its publisher API key. */
+/**
+ * A wallet whose secret is sealed at rest (#418). The public key is kept in
+ * the clear so the address can be shown while the vault is locked.
+ */
+export interface SealedWallet {
+  publicKey: string;
+  sealed: SealedSecret;
+}
+
+/**
+ * One named identity: its wallet and (optionally) its publisher API key.
+ *
+ * `wallet` holds the decrypted secret and exists only while unlocked.
+ * `sealedWallet` holds the encrypted form read from disk. A profile may have
+ * one or the other, or (only after a plaintext legacy read) `wallet` alone.
+ */
 export interface WalletProfile {
   wallet?: AgentWallet;
+  sealedWallet?: SealedWallet;
   apiKey?: string;
   network?: "testnet" | "mainnet";
 }
@@ -77,6 +94,7 @@ export function normalizeProfiles(raw: unknown): Record<string, WalletProfile> {
     const v = value as Record<string, unknown>;
     const profile: WalletProfile = {};
     if (isValidWallet(v.wallet)) profile.wallet = v.wallet;
+    if (isSealedWallet(v.sealedWallet)) profile.sealedWallet = v.sealedWallet;
     if (typeof v.apiKey === "string" && v.apiKey.length > 0) profile.apiKey = v.apiKey;
     if (v.network === "testnet" || v.network === "mainnet") profile.network = v.network;
     out[name] = profile;
@@ -146,7 +164,7 @@ export interface ExportedProfile {
 export function exportProfile(name: string, profile: WalletProfile): ExportedProfile {
   return {
     name,
-    address: profile.wallet?.publicKey ?? null,
+    address: profile.wallet?.publicKey ?? profile.sealedWallet?.publicKey ?? null,
     registered: typeof profile.apiKey === "string" && profile.apiKey.length > 0,
   };
 }

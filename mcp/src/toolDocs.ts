@@ -63,6 +63,15 @@ export function groupOf(name: string): string {
       "mindvault_buy",
       "mindvault_buy_lease",
       "mindvault_lease_status",
+      "mindvault_lease_quote",
+      "mindvault_lease_buy",
+      "mindvault_lease_renew",
+      "mindvault_lease_list",
+      "mindvault_refund_inspect",
+      "mindvault_refund_record",
+      "mindvault_governance_status",
+      "mindvault_pause_schedule",
+      "mindvault_admin_nomination_cancel",
     ].includes(name)
   )
     return "Publishing & Buying";
@@ -95,6 +104,7 @@ export function groupOf(name: string): string {
       "mindvault_purchase_history",
       "mindvault_purchase_status",
       "mindvault_export_receipts",
+      "mindvault_reconcile_purchases",
     ].includes(name)
   )
     return "Receipts";

@@ -1,3 +1,41 @@
 @tailwind base;
 @tailwind components;
 @tailwind utilities;
+
+/* Respect the user's motion preference: disable pulse animations on skeletons
+   and slide/fade transitions on toasts for users who opt out of motion. */
+@media (prefers-reduced-motion: reduce) {
+  .animate-pulse {
+    animation: none;
+  }
+
+  /* Tailwind doesn't ship a built-in enter/exit animation, but target any
+     transition or animation on the toast container just in case custom
+     transitions are added later. */
+  [role="status"] {
+    animation: none;
+    transition: none;
+  }
+}
+
+/* High-contrast mode: strengthen borders and ensure sufficient contrast for
+   elements that rely only on background colour differences. */
+@media (prefers-contrast: more) {
+  :root {
+    --tw-ring-color: currentColor;
+  }
+
+  /* Skeleton bones become solid blocks instead of translucent grey shades. */
+  .animate-pulse,
+  [aria-hidden="true"] .rounded {
+    background-color: ButtonFace;
+    color: ButtonText;
+    border: 1px solid ButtonText;
+  }
+
+  /* Ensure focusable elements are clearly outlined. */
+  :focus-visible {
+    outline: 3px solid Highlight;
+    outline-offset: 2px;
+  }
+}

@@ -18,6 +18,15 @@ export interface ToolMetric {
   budgetExceeded: number;
 }
 
+/** Per-RPC-endpoint counters. Endpoints are Soroban RPC URLs, which are not secret. */
+export interface RpcEndpointMetric {
+  attempts: number;
+  failures: number;
+  totalDurationMs: number;
+  /** Most recent successful-call latency in ms, or null if none has succeeded. */
+  lastLatencyMs: number | null;
+}
+
 export interface MetricsSnapshot {
   enabled: boolean;
   /** ISO timestamp of when collection (re)started, or null when disabled. */
@@ -26,6 +35,7 @@ export interface MetricsSnapshot {
   totals: { calls: number; errors: number; budgetExceeded: number };
   payments: { attempts: number; failures: number };
   tools: Record<string, ToolMetric>;
+  rpcEndpoints: Record<string, RpcEndpointMetric>;
 }
 
 export interface MetricsRecorder {
@@ -33,6 +43,7 @@ export interface MetricsRecorder {
   readonly toolDurationBudgetMs: number;
   recordToolCall(tool: string, durationMs: number, ok: boolean): void;
   recordPayment(ok: boolean): void;
+  recordRpcAttempt(endpoint: string, durationMs: number, ok: boolean): void;
   snapshot(): MetricsSnapshot;
   reset(): void;
 }
@@ -66,6 +77,7 @@ class NoopMetricsRecorder implements MetricsRecorder {
   readonly toolDurationBudgetMs = 0;
   recordToolCall(): void {}
   recordPayment(): void {}
+  recordRpcAttempt(): void {}
   reset(): void {}
   snapshot(): MetricsSnapshot {
     return {
@@ -75,6 +87,7 @@ class NoopMetricsRecorder implements MetricsRecorder {
       totals: { calls: 0, errors: 0, budgetExceeded: 0 },
       payments: { attempts: 0, failures: 0 },
       tools: {},
+      rpcEndpoints: {},
     };
   }
 }
@@ -85,6 +98,7 @@ class ActiveMetricsRecorder implements MetricsRecorder {
   private since = new Date();
   private tools = new Map<string, ToolMetric>();
   private payments = { attempts: 0, failures: 0 };
+  private rpc = new Map<string, RpcEndpointMetric>();
 
   constructor(budgetMs: number) {
     this.toolDurationBudgetMs = budgetMs;
@@ -106,10 +120,26 @@ class ActiveMetricsRecorder implements MetricsRecorder {
     if (!ok) this.payments.failures += 1;
   }
 
+  recordRpcAttempt(endpoint: string, durationMs: number, ok: boolean): void {
+    const metric = this.rpc.get(endpoint) ?? {
+      attempts: 0,
+      failures: 0,
+      totalDurationMs: 0,
+      lastLatencyMs: null,
+    };
+    metric.attempts += 1;
+    if (!ok) metric.failures += 1;
+    const duration = Number.isFinite(durationMs) && durationMs > 0 ? durationMs : 0;
+    metric.totalDurationMs += duration;
+    if (ok) metric.lastLatencyMs = duration;
+    this.rpc.set(endpoint, metric);
+  }
+
   reset(): void {
     this.since = new Date();
     this.tools.clear();
     this.payments = { attempts: 0, failures: 0 };
+    this.rpc.clear();
   }
 
   snapshot(): MetricsSnapshot {
@@ -123,6 +153,10 @@ class ActiveMetricsRecorder implements MetricsRecorder {
       errors += metric.errors;
       budgetExceeded += metric.budgetExceeded;
     }
+    const rpcEndpoints: Record<string, RpcEndpointMetric> = {};
+    for (const [endpoint, metric] of this.rpc) {
+      rpcEndpoints[endpoint] = { ...metric };
+    }
     return {
       enabled: true,
       since: this.since.toISOString(),
@@ -130,6 +164,7 @@ class ActiveMetricsRecorder implements MetricsRecorder {
       totals: { calls, errors, budgetExceeded },
       payments: { ...this.payments },
       tools,
+      rpcEndpoints,
     };
   }
 }

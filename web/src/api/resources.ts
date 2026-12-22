@@ -1,9 +1,6 @@
 import { type Resource, Networks } from "@mindvault/registry-client";
 import { signedPublisherFetch } from "./requestSignature.js";
-import {
-  uploadFormDataWithProgress,
-  type UploadProgressEvent,
-} from "../lib/fileUpload.js";
+import { uploadFormDataWithProgress, type UploadProgressEvent } from "../lib/fileUpload.js";
 
 export type { Resource, UploadProgressEvent };
 export { Networks as registryNetworks };
@@ -296,9 +293,7 @@ export async function publishFileResource(
   signalOrOptions?: AbortSignal | PublishFileOptions,
 ): Promise<any> {
   const options: PublishFileOptions =
-    signalOrOptions instanceof AbortSignal
-      ? { signal: signalOrOptions }
-      : (signalOrOptions ?? {});
+    signalOrOptions instanceof AbortSignal ? { signal: signalOrOptions } : (signalOrOptions ?? {});
 
   if (options.onProgress || options.idempotencyKey || typeof XMLHttpRequest !== "undefined") {
     return uploadFormDataWithProgress(`${API_BASE}/resources`, formData, {
@@ -336,6 +331,27 @@ export async function submitSetPrice(
   if (!res.ok) {
     const { error } = await res.json();
     throw new Error(error ?? "Failed to submit transaction");
+  }
+  return res.json();
+}
+
+/**
+ * Batch price update — calls the server's set_price_many endpoint.
+ * Returns a summary of which resource IDs succeeded and which failed.
+ */
+export async function batchSetPrice(
+  resourceIds: string[],
+  price: string,
+  apiKey: string,
+): Promise<{ succeeded: string[]; failed: Array<{ id: string; error: string }> }> {
+  const body = JSON.stringify({ resourceIds, price });
+  const res = await signedPublisherFetch(`${API_BASE}/resources/price/batch`, apiKey, {
+    method: "POST",
+    body,
+  });
+  if (!res.ok) {
+    const { error } = await res.json().catch(() => ({ error: undefined }));
+    throw new Error(error ?? "Batch price update failed");
   }
   return res.json();
 }

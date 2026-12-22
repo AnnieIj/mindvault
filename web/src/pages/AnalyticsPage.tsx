@@ -1,5 +1,6 @@
 import React from "react";
 import { AnalyticsDashboard } from "../components/AnalyticsDashboard.js";
+import { ErrorBoundary } from "../components/ErrorBoundary.js";
 
 export interface AnalyticsPageProps {
   apiKey: string;
@@ -27,5 +28,9 @@ export default function AnalyticsPage({ apiKey, onBackToCatalog }: AnalyticsPage
     );
   }
 
-  return <AnalyticsDashboard apiKey={apiKey} />;
+  return (
+    <ErrorBoundary name="AnalyticsDashboard" compact>
+      <AnalyticsDashboard apiKey={apiKey} />
+    </ErrorBoundary>
+  );
 }

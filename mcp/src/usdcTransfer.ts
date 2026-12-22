@@ -12,6 +12,13 @@
  * Kept free of MCP runtime state so it can be unit-tested with a mocked SDK.
  */
 
+import {
+  computeHeadroomFee,
+  resolveSorobanFeePolicy,
+  submitWithFeeRetry,
+  type SorobanFeePolicy,
+} from "./sorobanFee.js";
+
 export interface UsdcTransferInput {
   /** Secret key of the paying wallet. */
   secretKey: string;
@@ -29,12 +36,22 @@ export interface UsdcTransferInput {
   intervalMs?: number;
   /** Injected for tests; defaults to a real timer. */
   sleep?: (ms: number) => Promise<void>;
+  /** Fee headroom and cap (#428). Defaults to the policy read from the environment. */
+  feePolicy?: SorobanFeePolicy;
 }
 
 export interface UsdcTransferResult {
   txHash: string;
   /** Ledger the transfer was included in, when the RPC reported it. */
   ledger: number | null;
+  /** Fee the simulation estimated, in stroops (the minimum the network needs). */
+  estimatedFeeStroops: string;
+  /** Fee bid on the submission that was accepted, in stroops (includes headroom). */
+  submittedFeeStroops: string;
+  /** Fee the network actually charged, when the RPC reported it; otherwise null. */
+  chargedFeeStroops: string | null;
+  /** Number of submissions made (1 when no re-bid was needed). */
+  submitAttempts: number;
 }
 
 export class UsdcTransferError extends Error {
@@ -52,6 +69,29 @@ const DEFAULT_INTERVAL_MS = 2_000;
 
 function defaultSleep(ms: number): Promise<void> {
   return new Promise((resolve) => setTimeout(resolve, ms));
+}
+
+/** Error code of a rejected submission (e.g. `txInsufficientFee`), or null. */
+function submitErrorCode(response: {
+  errorResult?: { result(): { switch(): { name: string } } };
+}): string | null {
+  try {
+    return response.errorResult?.result().switch().name ?? null;
+  } catch {
+    return null;
+  }
+}
+
+/** Fee the network charged, when the RPC's result includes it; otherwise null. */
+function chargedFeeOf(status: unknown): string | null {
+  try {
+    const charged = (
+      status as { resultXdr?: { feeCharged?: () => { toString(): string } } }
+    ).resultXdr?.feeCharged?.();
+    return charged === undefined ? null : charged.toString();
+  } catch {
+    return null;
+  }
 }
 
 /**
@@ -91,9 +131,26 @@ export async function transferUsdc(input: UsdcTransferInput): Promise<UsdcTransf
     .build();
 
   const prepared = await server.prepareTransaction(built);
-  prepared.sign(keypair);
+  const policy = input.feePolicy ?? resolveSorobanFeePolicy();
+  const estimatedFee = BigInt(prepared.fee);
+  const initialFee = computeHeadroomFee(estimatedFee, policy);
 
-  const sent = await server.sendTransaction(prepared);
+  // Each attempt re-bids the same operations at a higher fee and signs anew.
+  // Only outcomes where the network did not apply the transaction are retried.
+  const outcome = await submitWithFeeRetry({
+    policy,
+    initialFee,
+    attempt: async (feeStroops) => {
+      const rebid = TransactionBuilder.cloneFrom(prepared, {
+        fee: feeStroops.toString(),
+        networkPassphrase: input.networkPassphrase,
+      }).build();
+      rebid.sign(keypair);
+      const response = await server.sendTransaction(rebid);
+      return { response, status: response.status, errorCode: submitErrorCode(response) };
+    },
+  });
+  const sent = outcome.result.response;
   if (sent.status === "ERROR") {
     throw new UsdcTransferError(
       `USDC transfer was rejected by the network (status ERROR${
@@ -102,7 +159,13 @@ export async function transferUsdc(input: UsdcTransferInput): Promise<UsdcTransf
       sent.hash ?? null,
     );
   }
+  if (sent.status === "TRY_AGAIN_LATER") {
+    throw new UsdcTransferError(
+      `USDC transfer was deferred by the network after ${outcome.attempts} attempt(s); nothing was submitted on-chain, so it is safe to retry later.`,
+    );
+  }
   const txHash = sent.hash;
+  const submittedFeeStroops = outcome.feeStroops;
 
   const sleep = input.sleep ?? defaultSleep;
   const intervalMs = input.intervalMs ?? DEFAULT_INTERVAL_MS;
@@ -110,7 +173,14 @@ export async function transferUsdc(input: UsdcTransferInput): Promise<UsdcTransf
   for (;;) {
     const status = await server.getTransaction(txHash);
     if (status.status === "SUCCESS") {
-      return { txHash, ledger: typeof status.ledger === "number" ? status.ledger : null };
+      return {
+        txHash,
+        ledger: typeof status.ledger === "number" ? status.ledger : null,
+        estimatedFeeStroops: estimatedFee.toString(),
+        submittedFeeStroops: submittedFeeStroops.toString(),
+        chargedFeeStroops: chargedFeeOf(status),
+        submitAttempts: outcome.attempts,
+      };
     }
     if (status.status === "FAILED") {
       throw new UsdcTransferError(`USDC transfer ${txHash} failed on-chain.`, txHash);

@@ -27,6 +27,7 @@
     "test:scripts": "node --test scripts/*.test.mjs",
     "test": "pnpm run build:registry-client && pnpm --filter @mindvault/registry-client test && pnpm --filter @mindvault/server test && pnpm --filter @mindvault/web test && pnpm --filter @mindvault/mcp test",
     "prepare": "husky",
+    "contract:wasm:size": "node scripts/check-wasm-size.mjs",
     "contract:footprint:check": "node scripts/refresh-storage-footprint.mjs --check",
     "contract:footprint:refresh": "node scripts/refresh-storage-footprint.mjs --write"
   },

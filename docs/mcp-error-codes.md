@@ -51,30 +51,32 @@ report, or a client's error handler.
 
 ## The catalog
 
-| Code                          | Category     | Retry          | Meaning                                                                                                               |
-| ----------------------------- | ------------ | -------------- | --------------------------------------------------------------------------------------------------------------------- |
-| `MV_API_KEY_REVOKED`          | `auth`       | ❌ unsafe      | The stored publisher API key is no longer accepted — revoked, rotated elsewhere, or its publisher record was removed. |
-| `MV_ARGUMENT_INVALID`         | `validation` | ❌ unsafe      | The arguments failed validation, locally or at the server.                                                            |
-| `MV_AUTH_REJECTED`            | `auth`       | ❌ unsafe      | A credential was presented and the operation was denied.                                                              |
-| `MV_AUTH_REQUIRED`            | `auth`       | ❌ unsafe      | The call needs a credential and none was presented.                                                                   |
-| `MV_CLOCK_SKEW`               | `auth`       | ✅ safe        | A request signature was rejected because this machine's clock is outside the accepted window.                         |
-| `MV_CONFLICT`                 | `conflict`   | ❌ unsafe      | The resource is already in the requested state.                                                                       |
-| `MV_CONTRACT_ERROR`           | `contract`   | ❌ unsafe      | The vault-registry contract rejected the call or is not the expected contract.                                        |
-| `MV_INSUFFICIENT_FUNDS`       | `payment`    | ✅ safe        | The wallet lacks the USDC or the native XLM reserve needed to pay.                                                    |
-| `MV_MAINNET_UNCONFIRMED`      | `validation` | ❌ unsafe      | A mainnet mutation or payment was attempted without explicit confirmation.                                            |
-| `MV_NETWORK_UNREACHABLE`      | `network`    | ✅ safe        | The service could not be reached — DNS failure, refused connection, or a dropped socket.                              |
-| `MV_NOT_FOUND`                | `not_found`  | ❌ unsafe      | The referenced resource does not exist.                                                                               |
-| `MV_PAYMENT_CEILING_EXCEEDED` | `payment`    | ✅ safe        | The price exceeds the configured auto-pay ceiling, so no payment was attempted.                                       |
-| `MV_PAYMENT_REJECTED`         | `payment`    | ⚠️ check first | A payment was attempted and did not complete successfully.                                                            |
-| `MV_PAYMENT_REQUIRED`         | `payment`    | ✅ safe        | The resource returned an x402 challenge and no payment has been attempted yet.                                        |
-| `MV_RATE_LIMITED`             | `rate_limit` | ✅ safe        | The upstream service is throttling this client.                                                                       |
-| `MV_STATE_CORRUPT`            | `unknown`    | ❌ unsafe      | The local state file could not be read as valid state.                                                                |
-| `MV_STATE_LOCKED`             | `conflict`   | ✅ safe        | Another state-mutating tool call holds the state lock.                                                                |
-| `MV_TIMEOUT`                  | `timeout`    | ✅ safe        | The request exceeded its configured deadline.                                                                         |
-| `MV_TOOL_UNKNOWN`             | `validation` | ❌ unsafe      | No tool by that name is exposed by this server.                                                                       |
-| `MV_UNKNOWN`                  | `unknown`    | ⚠️ check first | The failure did not match any known classification.                                                                   |
-| `MV_UPSTREAM_ERROR`           | `server`     | ✅ safe        | The upstream service returned a 5xx.                                                                                  |
-| `MV_WALLET_MISSING`           | `payment`    | ❌ unsafe      | The active profile has no wallet configured.                                                                          |
+| Code                          | Category     | Retry          | Meaning                                                                                                                 |
+| ----------------------------- | ------------ | -------------- | ----------------------------------------------------------------------------------------------------------------------- |
+| `MV_API_KEY_REVOKED`          | `auth`       | ❌ unsafe      | The stored publisher API key is no longer accepted — revoked, rotated elsewhere, or its publisher record was removed.   |
+| `MV_ARGUMENT_INVALID`         | `validation` | ❌ unsafe      | The arguments failed validation, locally or at the server.                                                              |
+| `MV_AUTH_REJECTED`            | `auth`       | ❌ unsafe      | A credential was presented and the operation was denied.                                                                |
+| `MV_AUTH_REQUIRED`            | `auth`       | ❌ unsafe      | The call needs a credential and none was presented.                                                                     |
+| `MV_CLOCK_SKEW`               | `auth`       | ✅ safe        | A request signature was rejected because this machine's clock is outside the accepted window.                           |
+| `MV_CONFLICT`                 | `conflict`   | ❌ unsafe      | The resource is already in the requested state.                                                                         |
+| `MV_CONTRACT_ERROR`           | `contract`   | ❌ unsafe      | The vault-registry contract rejected the call or is not the expected contract.                                          |
+| `MV_INSUFFICIENT_FUNDS`       | `payment`    | ✅ safe        | The wallet lacks the USDC or the native XLM reserve needed to pay.                                                      |
+| `MV_MAINNET_UNCONFIRMED`      | `validation` | ❌ unsafe      | A mainnet mutation or payment was attempted without explicit confirmation.                                              |
+| `MV_NETWORK_UNREACHABLE`      | `network`    | ✅ safe        | The service could not be reached — DNS failure, refused connection, or a dropped socket.                                |
+| `MV_NOT_FOUND`                | `not_found`  | ❌ unsafe      | The referenced resource does not exist.                                                                                 |
+| `MV_PAYMENT_CEILING_EXCEEDED` | `payment`    | ✅ safe        | The price exceeds the configured auto-pay ceiling, so no payment was attempted.                                         |
+| `MV_POLICY_VIOLATION`         | `payment`    | ✅ safe        | A spend-policy rule blocked the purchase (#419). The message names the rule that fired.                                 |
+| `MV_POLICY_CONFIG_INVALID`    | `validation` | ✅ safe        | The spend policy file set in MINDVAULT_SPEND_POLICY_FILE is missing, unreadable, or invalid, so paid tools are blocked. |
+| `MV_PAYMENT_REJECTED`         | `payment`    | ⚠️ check first | A payment was attempted and did not complete successfully.                                                              |
+| `MV_PAYMENT_REQUIRED`         | `payment`    | ✅ safe        | The resource returned an x402 challenge and no payment has been attempted yet.                                          |
+| `MV_RATE_LIMITED`             | `rate_limit` | ✅ safe        | The upstream service is throttling this client.                                                                         |
+| `MV_STATE_CORRUPT`            | `unknown`    | ❌ unsafe      | The local state file could not be read as valid state.                                                                  |
+| `MV_STATE_LOCKED`             | `conflict`   | ✅ safe        | Another state-mutating tool call holds the state lock.                                                                  |
+| `MV_TIMEOUT`                  | `timeout`    | ✅ safe        | The request exceeded its configured deadline.                                                                           |
+| `MV_TOOL_UNKNOWN`             | `validation` | ❌ unsafe      | No tool by that name is exposed by this server.                                                                         |
+| `MV_UNKNOWN`                  | `unknown`    | ⚠️ check first | The failure did not match any known classification.                                                                     |
+| `MV_UPSTREAM_ERROR`           | `server`     | ✅ safe        | The upstream service returned a 5xx.                                                                                    |
+| `MV_WALLET_MISSING`           | `payment`    | ❌ unsafe      | The active profile has no wallet configured.                                                                            |
 
 ## Retry safety
 

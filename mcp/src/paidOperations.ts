@@ -71,6 +71,9 @@ export const USDC_SPENDING_TOOLS = [
   "mindvault_publish_batch",
   "mindvault_buy",
   "mindvault_buy_lease",
+  "mindvault_lease_buy",
+  "mindvault_lease_renew",
+  "mindvault_refund_record",
 ] as const;
 
 /**

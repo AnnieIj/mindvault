@@ -50,6 +50,8 @@ export type ErrorCode =
   | "MV_PAYMENT_REQUIRED"
   | "MV_PAYMENT_REJECTED"
   | "MV_PAYMENT_CEILING_EXCEEDED"
+  | "MV_POLICY_VIOLATION"
+  | "MV_POLICY_CONFIG_INVALID"
   | "MV_INSUFFICIENT_FUNDS"
   // Network safety
   | "MV_MAINNET_UNCONFIRMED"
@@ -202,6 +204,20 @@ export const ERROR_CODES: Record<ErrorCode, ErrorCodeSpec> = {
     "A payment was attempted and did not complete successfully.",
     "Do NOT blindly retry — check mindvault_purchase_history and mindvault_tx_status first; the payment may have settled.",
   ),
+  MV_POLICY_VIOLATION: spec(
+    "MV_POLICY_VIOLATION",
+    "payment",
+    "safe",
+    "A spend-policy rule blocked the purchase (#419). The message names the rule that fired.",
+    "No funds moved. Check mindvault_policy_status, then pick an allowed resource or wait for the 24-hour budget to roll over.",
+  ),
+  MV_POLICY_CONFIG_INVALID: spec(
+    "MV_POLICY_CONFIG_INVALID",
+    "validation",
+    "safe",
+    "The spend policy file set in MINDVAULT_SPEND_POLICY_FILE is missing, unreadable, or invalid, so paid tools are blocked.",
+    "No funds moved. Fix the policy file, or unset MINDVAULT_SPEND_POLICY_FILE to disable the policy.",
+  ),
   MV_PAYMENT_CEILING_EXCEEDED: spec(
     "MV_PAYMENT_CEILING_EXCEEDED",
     "payment",
@@ -279,6 +295,14 @@ export function isRetrySafe(code: ErrorCode): boolean {
  * something that will never succeed.
  */
 const LOCAL_PATTERNS: { code: ErrorCode; test: (name: string, message: string) => boolean }[] = [
+  {
+    code: "MV_POLICY_VIOLATION",
+    test: (_n, m) => /\bPOLICY_VIOLATION\b/.test(m),
+  },
+  {
+    code: "MV_POLICY_CONFIG_INVALID",
+    test: (_n, m) => /\bPOLICY_CONFIG_INVALID\b/.test(m),
+  },
   {
     code: "MV_PAYMENT_CEILING_EXCEEDED",
     test: (_n, m) => /auto-?pay ceiling|maxAutoPayUsdc|MAX_AUTO_PAY/i.test(m),

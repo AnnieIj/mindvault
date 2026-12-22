@@ -20,6 +20,22 @@ import { Client } from "@modelcontextprotocol/sdk/client/index.js";
 import { InMemoryTransport } from "@modelcontextprotocol/sdk/inMemory.js";
 import type { Server } from "@modelcontextprotocol/sdk/server/index.js";
 
+/**
+ * Record / replay of outbound HTTP and JSON-RPC (#430). Set MCP_FIXTURE_MODE to
+ * `record` or `replay` and MCP_FIXTURE_FILE to the cassette path. Recorded
+ * transcripts are redacted before they are written; replay makes no network
+ * calls and throws CASSETTE_MISS for any request that was not recorded.
+ */
+export {
+  createCassetteFetch,
+  fixtureFetchFromEnv,
+  requestKey,
+  redactBody,
+  CassetteMissingError,
+  FIXTURE_MODE_ENV,
+  FIXTURE_FILE_ENV,
+} from "./fixtureCassette.js";
+
 /** Flatten MCP tool result text content into a single trimmed string. */
 export function harnessResultText(result: {
   content?: Array<{ type: string; text?: string }>;

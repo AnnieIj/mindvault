@@ -15,6 +15,7 @@
  */
 
 import { createCipheriv, createDecipheriv, randomBytes, scryptSync } from "crypto";
+import { isSealedWallet } from "./secretStore.js";
 import {
   chmodSync,
   existsSync,
@@ -254,6 +255,7 @@ function normalizePersisted(raw: unknown): ProfileState {
         profile.wallet = { publicKey: ww.publicKey, secretKey: ww.secretKey };
       }
     }
+    if (isSealedWallet(v.sealedWallet)) profile.sealedWallet = v.sealedWallet;
     if (typeof v.apiKey === "string" && v.apiKey.length > 0) profile.apiKey = v.apiKey;
     if (v.network === "testnet" || v.network === "mainnet") profile.network = v.network;
     profiles[name] = profile;
@@ -297,7 +299,7 @@ function validateRestoredState(raw: unknown): ProfileState {
       const profileInput = value as Record<string, unknown>;
       const profile: WalletProfile = {};
       for (const field of Object.keys(profileInput)) {
-        if (!["wallet", "apiKey", "network"].includes(field)) {
+        if (!["wallet", "sealedWallet", "apiKey", "network"].includes(field)) {
           issues.push(`profiles.${name}.${field}: unexpected field.`);
         }
       }
@@ -335,6 +337,15 @@ function validateRestoredState(raw: unknown): ProfileState {
               secretKey: candidate.secretKey,
             };
           }
+        }
+      }
+      if ("sealedWallet" in profileInput) {
+        if (!isSealedWallet(profileInput.sealedWallet)) {
+          issues.push(
+            `profiles.${name}.sealedWallet: expected a publicKey plus an AES-256-GCM envelope.`,
+          );
+        } else {
+          profile.sealedWallet = profileInput.sealedWallet;
         }
       }
       if ("apiKey" in profileInput) {

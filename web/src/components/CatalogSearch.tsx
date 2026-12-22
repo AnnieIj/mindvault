@@ -1,4 +1,4 @@
-import React, { useCallback, useId, useRef, useState } from "react";
+import React, { useCallback, useEffect, useId, useRef, useState } from "react";
 import type { CatalogFilters } from "../api/resources.js";
 
 // ---------------------------------------------------------------------------
@@ -22,6 +22,19 @@ interface Props {
   results?: SearchResult[];
   /** Called when a result is activated (Enter key or click). */
   onActivate?: (result: SearchResult) => void;
+}
+
+interface ActiveChip {
+  key: "tag" | "resourceType" | "verificationStatus" | "price";
+  label: string;
+  onRemove: () => void;
+}
+
+/** True when the element is a text-entry target that should keep its own keystrokes. */
+function isTypingTarget(target: EventTarget | null): boolean {
+  if (!(target instanceof HTMLElement)) return false;
+  if (target.isContentEditable) return true;
+  return ["INPUT", "TEXTAREA", "SELECT"].includes(target.tagName);
 }
 
 // ---------------------------------------------------------------------------
@@ -56,6 +69,22 @@ export function CatalogSearch({
 
   const hasResults = results && results.length > 0;
 
+  // Global shortcuts: "/" (outside text fields) and Cmd/Ctrl+K focus the search box.
+  useEffect(() => {
+    function handleGlobalKeyDown(e: KeyboardEvent) {
+      const isCommandK =
+        (e.metaKey || e.ctrlKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "k";
+      const isSlash = e.key === "/" && !e.metaKey && !e.ctrlKey && !e.altKey;
+      if (!isCommandK && !(isSlash && !isTypingTarget(e.target))) return;
+
+      e.preventDefault();
+      inputRef.current?.focus();
+      inputRef.current?.select();
+    }
+    document.addEventListener("keydown", handleGlobalKeyDown);
+    return () => document.removeEventListener("keydown", handleGlobalKeyDown);
+  }, []);
+
   // Reset the active index whenever the results list changes.
   const prevResultsRef = useRef<SearchResult[] | undefined>(undefined);
   if (results !== prevResultsRef.current) {
@@ -75,6 +104,16 @@ export function CatalogSearch({
 
   const handleInputKeyDown = useCallback(
     (e: React.KeyboardEvent<HTMLInputElement>) => {
+      // Escape with no result highlighted: clear the query first, then blur.
+      if (e.key === "Escape" && activeIndex < 0) {
+        if (filters.search) {
+          onChange({ ...filters, search: "" });
+        } else {
+          inputRef.current?.blur();
+        }
+        return;
+      }
+
       if (!hasResults) return;
       const count = results!.length;
 
@@ -94,7 +133,7 @@ export function CatalogSearch({
         setActiveIndex(-1);
       }
     },
-    [hasResults, results, activeIndex, onActivate],
+    [hasResults, results, activeIndex, onActivate, filters, onChange],
   );
 
   const handleItemKeyDown = useCallback(
@@ -127,6 +166,40 @@ export function CatalogSearch({
     },
     [results, onActivate],
   );
+
+  // Active filters rendered as removable chips; derived from `filters` so they
+  // always mirror the URL-synced state.
+  const chips: ActiveChip[] = [];
+  if (filters.tag) {
+    chips.push({
+      key: "tag",
+      label: `Tag: ${filters.tag}`,
+      onRemove: () => onChange({ ...filters, tag: "" }),
+    });
+  }
+  if (filters.resourceType && filters.resourceType !== "all") {
+    chips.push({
+      key: "resourceType",
+      label: `Type: ${filters.resourceType === "file" ? "File" : "Link"}`,
+      onRemove: () => onChange({ ...filters, resourceType: "all" }),
+    });
+  }
+  if (filters.verificationStatus && filters.verificationStatus !== "all") {
+    const statusLabel =
+      filters.verificationStatus.charAt(0).toUpperCase() + filters.verificationStatus.slice(1);
+    chips.push({
+      key: "verificationStatus",
+      label: `Status: ${statusLabel}`,
+      onRemove: () => onChange({ ...filters, verificationStatus: "all" }),
+    });
+  }
+  if (filters.minPrice || filters.maxPrice) {
+    chips.push({
+      key: "price",
+      label: `Price: ${filters.minPrice || "0"}–${filters.maxPrice || "any"} USDC`,
+      onRemove: () => onChange({ ...filters, minPrice: "", maxPrice: "" }),
+    });
+  }
 
   const activeDescendant =
     hasResults && activeIndex >= 0 ? `${listboxId}-item-${activeIndex}` : undefined;
@@ -214,6 +287,27 @@ export function CatalogSearch({
           </ul>
         )}
       </div>
+
+      {/* Active filter chips */}
+      {chips.length > 0 && (
+        <ul aria-label="Active filters" className="flex flex-wrap items-center gap-2">
+          {chips.map((chip) => (
+            <li key={chip.key}>
+              <span className="inline-flex items-center gap-1 rounded-full bg-indigo-50 py-1 pl-3 pr-1 text-xs font-medium text-indigo-700 dark:bg-indigo-900/50 dark:text-indigo-300">
+                {chip.label}
+                <button
+                  type="button"
+                  onClick={chip.onRemove}
+                  aria-label={`Remove ${chip.label} filter`}
+                  className="flex h-5 w-5 items-center justify-center rounded-full hover:bg-indigo-100 focus:outline-none focus:ring-2 focus:ring-indigo-500 dark:hover:bg-indigo-800"
+                >
+                  <span aria-hidden="true">×</span>
+                </button>
+              </span>
+            </li>
+          ))}
+        </ul>
+      )}
 
       {/* Filter row */}
       <div className="flex flex-wrap items-center gap-2">
@@ -313,7 +407,7 @@ export function CatalogSearch({
             onClick={onReset}
             className="rounded-lg border border-gray-200 bg-white px-3 py-1.5 text-sm text-gray-500 hover:bg-gray-50 hover:text-gray-700 dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400 dark:hover:bg-gray-700 dark:hover:text-gray-200"
           >
-            Clear filters
+            Clear all filters
           </button>
         )}
 

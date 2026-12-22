@@ -6,11 +6,12 @@
  * by resource id and network. Errors are deterministic and agent-safe.
  */
 
-import { existsSync, readFileSync } from "fs";
-import { join } from "path";
+import { copyFileSync, existsSync, readFileSync } from "fs";
+import { dirname, join } from "path";
 import { homedir } from "os";
 import { writeAtomically } from "./stateBackup.js";
 import { explorerTxUrl, resolveExplorerNetwork } from "./stellarExplorer.js";
+import { PurchaseSqliteStore, sqliteAvailability } from "./purchaseStore.js";
 import type { ExplorerNetwork } from "@mindvault/registry-client";
 
 export const PURCHASE_HISTORY_VERSION = 1 as const;
@@ -96,6 +97,70 @@ export function purchasesFilePath(): string {
   return purchasesFileOverride ?? process.env.MINDVAULT_PURCHASES_FILE ?? DEFAULT_FILE;
 }
 
+/** Storage backend for receipts: the JSON file (default) or SQLite (#425). */
+export type PurchaseBackend = "json" | "sqlite";
+
+/**
+ * Resolve MINDVAULT_STORAGE. Unset or "json" keeps the JSON file; "sqlite"
+ * switches to the indexed database. Any other value is rejected rather than
+ * silently ignored, so a typo cannot quietly leave the wrong store in use.
+ */
+export function purchaseBackend(env: NodeJS.ProcessEnv = process.env): PurchaseBackend {
+  const raw = (env.MINDVAULT_STORAGE ?? "").trim().toLowerCase();
+  if (raw === "" || raw === "json") return "json";
+  if (raw === "sqlite") return "sqlite";
+  throw new PurchaseHistoryError(
+    `MINDVAULT_STORAGE must be "json" or "sqlite". Got: ${JSON.stringify(raw)}.`,
+  );
+}
+
+/** Database file used when the sqlite backend is active. */
+export function purchasesDbPath(): string {
+  return process.env.MINDVAULT_PURCHASES_DB ?? join(dirname(purchasesFilePath()), "purchases.db");
+}
+
+let sqliteStore: PurchaseSqliteStore | null = null;
+
+/**
+ * The open SQLite store for the configured path. First use opens the database
+ * and imports any existing JSON receipts (idempotently), keeping a copy of the
+ * JSON file as a backup.
+ */
+function activeSqliteStore(): PurchaseSqliteStore {
+  const path = purchasesDbPath();
+  if (sqliteStore && sqliteStore.path === path) return sqliteStore;
+
+  const availability = sqliteAvailability();
+  if (!availability.available) {
+    throw new PurchaseHistoryError(
+      "MINDVAULT_STORAGE=sqlite needs the built-in node:sqlite module (Node.js 22.13 or later). " +
+        "Unset MINDVAULT_STORAGE to use the JSON store.",
+    );
+  }
+
+  sqliteStore?.close();
+  const store = PurchaseSqliteStore.open(path, PURCHASE_HISTORY_EPOCH);
+  migrateJsonReceipts(store);
+  sqliteStore = store;
+  return store;
+}
+
+/**
+ * Import receipts from the JSON file into the database. The JSON file is kept
+ * and copied to `<file>.pre-sqlite.bak` before anything is changed, so nothing
+ * is lost even if the import is interrupted.
+ */
+function migrateJsonReceipts(store: PurchaseSqliteStore): void {
+  const jsonFile = purchasesFilePath();
+  if (!existsSync(jsonFile)) return;
+  const legacy = loadPurchaseHistory().purchases;
+  if (legacy.length === 0) return;
+
+  const backup = `${jsonFile}.pre-sqlite.bak`;
+  if (!existsSync(backup)) copyFileSync(jsonFile, backup);
+  store.importReceipts(legacy.map((receipt) => ({ receipt, profile: profileOf(receipt) })));
+}
+
 function emptyStore(): PurchaseHistoryFile {
   return { version: PURCHASE_HISTORY_VERSION, epoch: PURCHASE_HISTORY_EPOCH, purchases: [] };
 }
@@ -168,6 +233,11 @@ export function recordPurchase(
     ...(input.profile ? { profile: input.profile } : {}),
   };
 
+  if (purchaseBackend() === "sqlite") {
+    activeSqliteStore().append(receipt, profileOf(receipt));
+    return receipt;
+  }
+
   const store = loadPurchaseHistory();
   store.purchases.push(receipt);
   persist(store);
@@ -235,24 +305,30 @@ export function normalizePurchaseHistoryFilter(
  * (exact, case-sensitive match).
  */
 export function listPurchases(filter: PurchaseHistoryFilter = {}): PurchaseReceipt[] {
-  const { purchases } = loadPurchaseHistory();
-  const filtered = purchases.filter((p) => {
-    if (filter.resourceId && p.resourceId !== filter.resourceId) return false;
-    if (filter.network && p.network !== filter.network) return false;
-    if (filter.profile && profileOf(p) !== filter.profile) return false;
-    if (filter.query) {
-      const query = filter.query.toLocaleLowerCase();
-      if (
-        !p.resourceId.toLocaleLowerCase().includes(query) &&
-        !(p.title ?? "").toLocaleLowerCase().includes(query)
-      ) {
-        return false;
-      }
-    }
-    return true;
-  });
-  return filtered.sort((a, b) =>
-    a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0,
+  // The SQLite backend answers the exact filters and the ordering with indexes.
+  // The free-text query stays in JS so case-folding matches the JSON store.
+  const candidates =
+    purchaseBackend() === "sqlite"
+      ? activeSqliteStore().query({
+          resourceId: filter.resourceId,
+          network: filter.network,
+          profile: filter.profile,
+        })
+      : loadPurchaseHistory()
+          .purchases.filter((p) => {
+            if (filter.resourceId && p.resourceId !== filter.resourceId) return false;
+            if (filter.network && p.network !== filter.network) return false;
+            if (filter.profile && profileOf(p) !== filter.profile) return false;
+            return true;
+          })
+          .sort((a, b) => (a.timestamp < b.timestamp ? 1 : a.timestamp > b.timestamp ? -1 : 0));
+
+  if (!filter.query) return candidates;
+  const query = filter.query.toLocaleLowerCase();
+  return candidates.filter(
+    (p) =>
+      p.resourceId.toLocaleLowerCase().includes(query) ||
+      (p.title ?? "").toLocaleLowerCase().includes(query),
   );
 }
 
@@ -266,6 +342,7 @@ export function profileOf(receipt: PurchaseReceipt): string {
 
 /** Every profile present in the store, sorted — for agent-facing summaries. */
 export function purchaseProfiles(): string[] {
+  if (purchaseBackend() === "sqlite") return activeSqliteStore().profiles();
   const { purchases } = loadPurchaseHistory();
   return [...new Set(purchases.map(profileOf))].sort();
 }
@@ -317,5 +394,9 @@ export function purchaseHistoryTool(args?: Record<string, unknown>): string {
 }
 /** Test helper: wipe the configured purchases file content. */
 export function _clearPurchases(): void {
+  if (purchaseBackend() === "sqlite") {
+    activeSqliteStore().clear();
+    return;
+  }
   persist(emptyStore());
 }

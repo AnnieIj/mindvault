@@ -134,6 +134,7 @@ function isSecretFieldName(fieldName: string): boolean {
     "privateKey",
     "private_key",
     "seed",
+    "passphrase",
     "mnemonic",
     "signature",
     "envelope",

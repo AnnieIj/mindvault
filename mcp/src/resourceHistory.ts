@@ -2,7 +2,8 @@ import { appendFileSync, existsSync, mkdirSync, readFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { dirname, join } from "node:path";
 
-export type ResourceHistoryKind = "created" | "purchased" | "transferred" | "price" | "metadata";
+export type ResourceHistoryKind =
+  "created" | "purchased" | "transferred" | "price" | "metadata" | "refunded";
 
 export interface ResourceHistoryEvent {
   timestamp: string;
@@ -80,7 +81,6 @@ export function resourceChangeLog(resourceId: string): string {
   );
   return JSON.stringify({ resourceId, count: changes.length, changes }, null, 2);
 }
-
 
 /**
  * Surfaces recent price and metadata changes for a resource from history and audit records (#175)

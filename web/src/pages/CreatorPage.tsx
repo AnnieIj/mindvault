@@ -1,5 +1,6 @@
 import React from "react";
 import { CreatorDashboard, type DashboardResource } from "../components/CreatorDashboard.js";
+import { ErrorBoundary } from "../components/ErrorBoundary.js";
 
 export interface CreatorPageProps {
   apiKey: string;
@@ -37,11 +38,13 @@ export default function CreatorPage({
   }
 
   return (
-    <CreatorDashboard
-      apiKey={apiKey}
-      onEditPrice={onEditPrice}
-      onTransferOwnership={onTransferOwnership}
-      onRegister={onRegister}
-    />
+    <ErrorBoundary name="CreatorDashboard" compact>
+      <CreatorDashboard
+        apiKey={apiKey}
+        onEditPrice={onEditPrice}
+        onTransferOwnership={onTransferOwnership}
+        onRegister={onRegister}
+      />
+    </ErrorBoundary>
   );
 }

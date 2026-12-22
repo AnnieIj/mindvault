@@ -3,6 +3,11 @@ import { render, screen } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { describe, it, expect, vi, afterEach } from "vitest";
 import { ErrorBoundary } from "./ErrorBoundary.js";
+import { captureException } from "../lib/sentry.js";
+import { clearCatalogCache } from "../lib/catalogCache.js";
+
+vi.mock("../lib/sentry.js", () => ({ captureException: vi.fn() }));
+vi.mock("../lib/catalogCache.js", () => ({ clearCatalogCache: vi.fn(() => 0) }));
 
 function Bomb({ shouldThrow }: { shouldThrow: boolean }) {
   if (shouldThrow) throw new Error("💥");
@@ -12,6 +17,9 @@ function Bomb({ shouldThrow }: { shouldThrow: boolean }) {
 describe("ErrorBoundary", () => {
   afterEach(() => {
     vi.restoreAllMocks();
+    vi.unstubAllGlobals();
+    vi.mocked(captureException).mockClear();
+    vi.mocked(clearCatalogCache).mockClear();
   });
 
   it("renders children when no error occurs", () => {
@@ -35,7 +43,7 @@ describe("ErrorBoundary", () => {
     );
 
     expect(screen.getByText("Something went wrong")).toBeInTheDocument();
-    expect(screen.getByText(/Try reloading the page/)).toBeInTheDocument();
+    expect(screen.getByText(/Try again/)).toBeInTheDocument();
   });
 
   it("calls onError when provided", () => {
@@ -86,8 +94,68 @@ describe("ErrorBoundary", () => {
 
     // Fix the error source first, THEN reload
     await user.click(screen.getByRole("button", { name: "Fix it" }));
-    await user.click(screen.getByRole("button", { name: "Reload" }));
+    await user.click(screen.getByRole("button", { name: "Retry" }));
 
     expect(await screen.findByText("all good")).toBeInTheDocument();
+  });
+
+  it("shows an incident ID and reports the error to Sentry with it", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    render(
+      <ErrorBoundary name="TestBoundary">
+        <Bomb shouldThrow={true} />
+      </ErrorBoundary>,
+    );
+
+    const incidentEl = screen.getByTestId("incident-id");
+    const incidentId = incidentEl.textContent ?? "";
+    expect(incidentId).toMatch(/^INC-[A-Z0-9]+-[A-Z0-9]+$/);
+
+    expect(captureException).toHaveBeenCalledTimes(1);
+    expect(captureException).toHaveBeenCalledWith(
+      expect.any(Error),
+      expect.objectContaining({
+        incidentId,
+        tags: { boundary: "TestBoundary" },
+      }),
+    );
+  });
+
+  it("isolates a nested boundary failure while siblings keep rendering", () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+
+    render(
+      <>
+        <p>navigation</p>
+        <ErrorBoundary compact name="Widget">
+          <Bomb shouldThrow={true} />
+        </ErrorBoundary>
+        <p>catalog</p>
+      </>,
+    );
+
+    expect(screen.getByText("navigation")).toBeInTheDocument();
+    expect(screen.getByText("catalog")).toBeInTheDocument();
+    expect(screen.getByText("This section failed to load")).toBeInTheDocument();
+  });
+
+  it("'Clear cached catalog & reload' purges catalog cache and reloads", async () => {
+    vi.spyOn(console, "error").mockImplementation(() => {});
+    const reload = vi.fn();
+    vi.stubGlobal("location", { ...window.location, reload });
+    vi.mocked(clearCatalogCache).mockReturnValue(2);
+
+    const user = userEvent.setup();
+    render(
+      <ErrorBoundary>
+        <Bomb shouldThrow={true} />
+      </ErrorBoundary>,
+    );
+
+    await user.click(screen.getByRole("button", { name: "Clear cached catalog & reload" }));
+
+    expect(clearCatalogCache).toHaveBeenCalledTimes(1);
+    expect(reload).toHaveBeenCalledTimes(1);
   });
 });

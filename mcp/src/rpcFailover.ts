@@ -21,10 +21,12 @@
  * that recovers is used again without a restart, and one that is flapping is
  * not hammered.
  *
- * **The order is stable.** Endpoints are tried in the order configured, and the
- * first healthy one is preferred rather than a random or round-robin pick, so
- * the primary stays the primary and reproducing a problem does not depend on
- * which host a request happened to land on.
+ * **The order is deterministic.** Healthy endpoints are tried fastest first,
+ * by a smoothed latency measured from real successful calls; endpoints with no
+ * samples yet keep their configured order. No random or round-robin pick, so
+ * reproducing a problem does not depend on luck of the draw. Each endpoint
+ * has a circuit breaker: after a failure it is skipped for the cooldown, then
+ * a half-open probe decides whether it rejoins rotation.
  *
  * Pure and injectable (clock, request function) so the behaviour is testable
  * without real endpoints or real waiting.
@@ -199,12 +201,39 @@ export class AllEndpointsFailedError extends Error {
  * State is per-instance and in-memory: one server process shares its view of
  * which providers are struggling across every tool call it makes.
  */
+/** Circuit-breaker state of one endpoint. */
+export type BreakerState = "closed" | "open" | "half-open";
+
+/** Point-in-time health of one endpoint, for diagnostics and metrics. */
+export interface EndpointHealth {
+  endpoint: string;
+  state: BreakerState;
+  /** Exponentially weighted moving average of successful call latency, ms. Null until the first success. */
+  ewmaLatencyMs: number | null;
+  requests: number;
+  failures: number;
+  /** failures / requests, 0 when no requests have been made. */
+  errorRate: number;
+  consecutiveFailures: number;
+}
+
+interface MutableEndpointHealth {
+  ewmaLatencyMs: number | null;
+  requests: number;
+  failures: number;
+  consecutiveFailures: number;
+}
+
+/** Weight given to the newest latency sample. Higher reacts faster, lower smooths spikes. */
+export const LATENCY_EWMA_ALPHA = 0.3;
+
 export class RpcFailover {
   readonly config: FailoverConfig;
 
   private readonly now: () => number;
-  /** endpoint -> epoch ms before which it is skipped. */
+  /** endpoint -> epoch ms before which it is skipped (breaker open). */
   private readonly parkedUntil = new Map<string, number>();
+  private readonly health = new Map<string, MutableEndpointHealth>();
 
   constructor(config: FailoverConfig, now: () => number = Date.now) {
     if (config.endpoints.length === 0) {
@@ -219,10 +248,20 @@ export class RpcFailover {
     return [...this.config.endpoints];
   }
 
-  /** Whether an endpoint is currently inside its cooldown window. */
+  /** Whether an endpoint is currently inside its cooldown window (breaker open). */
   isParked(endpoint: string): boolean {
+    return this.breakerState(endpoint) === "open";
+  }
+
+  /**
+   * Circuit-breaker state. `open` while the cooldown runs; `half-open` once it
+   * has elapsed but the endpoint has not answered since it tripped, so the next
+   * request (or probe) is a trial; `closed` otherwise.
+   */
+  breakerState(endpoint: string): BreakerState {
     const until = this.parkedUntil.get(endpoint);
-    return until !== undefined && this.now() < until;
+    if (until === undefined) return "closed";
+    return this.now() < until ? "open" : "half-open";
   }
 
   /** Park an endpoint for the configured cooldown. */
@@ -237,6 +276,94 @@ export class RpcFailover {
     this.parkedUntil.delete(endpoint);
   }
 
+  private healthOf(endpoint: string): MutableEndpointHealth {
+    let entry = this.health.get(endpoint);
+    if (!entry) {
+      entry = { ewmaLatencyMs: null, requests: 0, failures: 0, consecutiveFailures: 0 };
+      this.health.set(endpoint, entry);
+    }
+    return entry;
+  }
+
+  /** Record a successful call: updates latency, resets the failure streak, closes the breaker. */
+  recordSuccess(endpoint: string, latencyMs?: number): void {
+    const entry = this.healthOf(endpoint);
+    entry.requests += 1;
+    entry.consecutiveFailures = 0;
+    if (latencyMs !== undefined && Number.isFinite(latencyMs) && latencyMs >= 0) {
+      entry.ewmaLatencyMs =
+        entry.ewmaLatencyMs === null
+          ? latencyMs
+          : LATENCY_EWMA_ALPHA * latencyMs + (1 - LATENCY_EWMA_ALPHA) * entry.ewmaLatencyMs;
+    }
+    this.revive(endpoint);
+  }
+
+  /** Record a failed call and trip the breaker for the cooldown window. */
+  recordFailure(endpoint: string): void {
+    const entry = this.healthOf(endpoint);
+    entry.requests += 1;
+    entry.failures += 1;
+    entry.consecutiveFailures += 1;
+    this.park(endpoint);
+  }
+
+  /** Health of every configured endpoint, in priority order. */
+  healthSnapshot(): EndpointHealth[] {
+    return this.config.endpoints.map((endpoint) => {
+      const entry = this.health.get(endpoint);
+      const requests = entry?.requests ?? 0;
+      const failures = entry?.failures ?? 0;
+      return {
+        endpoint,
+        state: this.breakerState(endpoint),
+        ewmaLatencyMs: entry?.ewmaLatencyMs ?? null,
+        requests,
+        failures,
+        errorRate: requests === 0 ? 0 : failures / requests,
+        consecutiveFailures: entry?.consecutiveFailures ?? 0,
+      };
+    });
+  }
+
+  /**
+   * Probe every half-open endpoint once. A passing probe closes its breaker so
+   * it rejoins rotation; a failing one re-trips it for another cooldown. Probes
+   * run concurrently and never throw.
+   */
+  async probeTripped(probe: (endpoint: string) => Promise<boolean>): Promise<string[]> {
+    const due = this.config.endpoints.filter((e) => this.breakerState(e) === "half-open");
+    const results = await Promise.all(
+      due.map(async (endpoint) => {
+        let ok = false;
+        try {
+          ok = await probe(endpoint);
+        } catch {
+          ok = false;
+        }
+        if (ok) this.recordSuccess(endpoint);
+        else this.recordFailure(endpoint);
+        return ok ? endpoint : null;
+      }),
+    );
+    return results.filter((e): e is string => e !== null);
+  }
+
+  /**
+   * Run `probeTripped` on an interval in the background. Returns a function that
+   * stops the schedule. The timer is unref'd so it never keeps the process alive.
+   */
+  startProbing(
+    probe: (endpoint: string) => Promise<boolean>,
+    intervalMs: number = this.config.cooldownMs || DEFAULT_COOLDOWN_MS,
+  ): () => void {
+    const timer = setInterval(() => {
+      void this.probeTripped(probe);
+    }, intervalMs);
+    timer.unref?.();
+    return () => clearInterval(timer);
+  }
+
   /**
    * The endpoint a new request should prefer: the first that is not parked.
    *
@@ -245,12 +372,24 @@ export class RpcFailover {
    * transient outage into a self-inflicted one.
    */
   preferredEndpoint(): string {
-    return this.config.endpoints.find((e) => !this.isParked(e)) ?? this.config.endpoints[0];
+    return this.attemptOrder()[0] ?? this.config.endpoints[0];
   }
 
-  /** The order this call will try, healthy endpoints first. */
+  /**
+   * The order this call will try: healthy endpoints first, lowest measured
+   * latency first. Endpoints with no latency sample yet keep their configured
+   * position and sort after measured ones, so a fresh process starts in
+   * priority order.
+   */
   attemptOrder(): string[] {
-    const healthy = this.config.endpoints.filter((e) => !this.isParked(e));
+    const latencyOf = (e: string) => this.health.get(e)?.ewmaLatencyMs ?? Infinity;
+    const healthy = this.config.endpoints
+      .map((endpoint, index) => ({ endpoint, index, latency: latencyOf(endpoint) }))
+      .filter(({ endpoint }) => !this.isParked(endpoint))
+      .sort((a, b) =>
+        a.latency !== b.latency ? (a.latency < b.latency ? -1 : 1) : a.index - b.index,
+      )
+      .map(({ endpoint }) => endpoint);
     const parked = this.config.endpoints.filter((e) => this.isParked(e));
     // Parked endpoints stay on the end rather than being dropped: if every
     // healthy host fails mid-call, a parked one is still better than nothing.
@@ -276,12 +415,13 @@ export class RpcFailover {
     let lastError: unknown;
 
     for (const endpoint of order) {
+      const started = this.now();
       try {
         const result = await send(endpoint);
         const status = typeof result?.status === "number" ? result.status : undefined;
 
         if (status !== undefined && isFailoverStatus(status)) {
-          this.park(endpoint);
+          this.recordFailure(endpoint);
           const attempt: FailoverAttempt = { endpoint, outcome: "status", status };
           attempts.push(attempt);
           onAttempt?.(attempt);
@@ -289,7 +429,7 @@ export class RpcFailover {
           continue;
         }
 
-        this.revive(endpoint);
+        this.recordSuccess(endpoint, this.now() - started);
         const attempt: FailoverAttempt = { endpoint, outcome: "success", status };
         attempts.push(attempt);
         onAttempt?.(attempt);
@@ -300,7 +440,7 @@ export class RpcFailover {
           // against three hosts only makes the error slower.
           throw error;
         }
-        this.park(endpoint);
+        this.recordFailure(endpoint);
         const attempt: FailoverAttempt = { endpoint, outcome: "error", error };
         attempts.push(attempt);
         onAttempt?.(attempt);

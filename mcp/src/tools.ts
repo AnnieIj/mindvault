@@ -38,6 +38,13 @@ import {
   ONCHAIN_MUTATION_OUTPUT_SCHEMA,
   LEASE_BUY_OUTPUT_SCHEMA,
   LEASE_STATUS_OUTPUT_SCHEMA,
+  LEASE_QUOTE_OUTPUT_SCHEMA,
+  LEASE_RENEW_OUTPUT_SCHEMA,
+  LEASE_LIST_OUTPUT_SCHEMA,
+  REFUND_INSPECT_OUTPUT_SCHEMA,
+  REFUND_RECORD_OUTPUT_SCHEMA,
+  GOVERNANCE_STATUS_OUTPUT_SCHEMA,
+  GOVERNANCE_WRITE_OUTPUT_SCHEMA,
   PENDING_TRANSFER_OUTPUT_SCHEMA,
   PORTFOLIO_HEALTH_OUTPUT_SCHEMA,
   PREVIEW_OUTPUT_SCHEMA,
@@ -62,6 +69,7 @@ import {
   WALLET_SETUP_OUTPUT_SCHEMA,
 } from "./outputSchemas.js";
 import { PURCHASE_STATUS_OUTPUT_SCHEMA } from "./purchaseStatusLookup.js";
+import { PURCHASE_RECONCILE_OUTPUT_SCHEMA } from "./purchaseReconcile.js";
 import { RECEIPT_EXPORT_MAX_LIMIT, RECEIPT_EXPORT_OUTPUT_SCHEMA } from "./receipts.js";
 import {
   DEBUG_BUNDLE_DEFAULT_AUDIT_LINES,
@@ -164,6 +172,53 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     annotations: {
       title: "Wallet Info",
       readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+    },
+  },
+  {
+    name: "mindvault_policy_status",
+    description:
+      "Read-only view of the agent spend policy (#419): the active rules from MINDVAULT_SPEND_POLICY_FILE, spend in the rolling 24-hour window, and the remaining daily budget. Reports enforced: false when no policy file is set.",
+    inputSchema: { type: "object", properties: {}, required: [] },
+    annotations: {
+      title: "Spend Policy Status",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+    },
+  },
+  {
+    name: "mindvault_wallet_lock",
+    description:
+      "Lock the wallet vault (#418). Seals every wallet secret to disk and clears the decrypted secrets from memory. Public addresses stay visible. Signing and new wallet creation are refused until mindvault_wallet_unlock succeeds.",
+    inputSchema: { type: "object", properties: {}, required: [] },
+    annotations: {
+      title: "Lock Wallet Vault",
+      readOnlyHint: false,
+      destructiveHint: false,
+      idempotentHint: true,
+    },
+  },
+  {
+    name: "mindvault_wallet_unlock",
+    description:
+      "Unlock the wallet vault (#418) by decrypting the sealed wallet secrets. Uses the passphrase argument, or MINDVAULT_WALLET_PASSPHRASE when omitted. A wrong passphrase returns WALLET_UNLOCK_FAILED and leaves state unchanged. On success, any legacy plaintext wallet is re-saved in sealed form.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        passphrase: {
+          type: "string",
+          description:
+            "Wallet vault passphrase. Omit to use MINDVAULT_WALLET_PASSPHRASE. Never logged or echoed.",
+          maxLength: 1024,
+        },
+      },
+      required: [],
+    },
+    annotations: {
+      title: "Unlock Wallet Vault",
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
     },
@@ -566,6 +621,11 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
           type: "boolean",
           description: "Dry-run flag.",
         },
+        verifyIntegrity: {
+          type: "boolean",
+          description:
+            "Hash the delivered content (SHA-256) and compare it with the on-chain hash anchor. Defaults to true. The result is reported in integrityCheck; a mismatch is warned and audit-logged, and the receipt is still recorded.",
+        },
       },
       required: ["resourceId"],
     },
@@ -651,6 +711,332 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
       readOnlyHint: true,
       destructiveHint: false,
       idempotentHint: true,
+    },
+  },
+  {
+    name: "mindvault_lease_quote",
+    description:
+      "Quote the on-chain price of a time-limited access lease on a resource for a tier (hour, day, or week) without paying or writing on-chain. Returns the creator, price in USDC, and the number of ledgers the tier grants. Read-only.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        resourceId: {
+          type: "string",
+          description: "The resource ID to quote. Letters, digits, dot, dash, or underscore.",
+          examples: ["cm7x8y9z"],
+        },
+        tier: {
+          type: "string",
+          enum: ["hour", "day", "week"],
+          description: "Lease duration tier: hour (720 ledgers), day (17280), or week (120960).",
+          examples: ["day"],
+        },
+      },
+      required: ["resourceId", "tier"],
+    },
+    outputSchema: LEASE_QUOTE_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+    annotations: {
+      title: "Quote Lease Price",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "mindvault_lease_buy",
+    description:
+      "Buy a time-limited access lease on a resource: pay the creator in USDC for the chosen tier, then record the lease on the vault registry contract with the payment hash. The lease stays Pending until a settler confirms the payment; poll mindvault_lease_status. Spends USDC. Payments above MINDVAULT_MAX_AUTO_PAY_USDC require maxAutoPayUsdc. On mainnet, pass confirmMainnet: true. Pass dryRun: true to preview without paying.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        resourceId: {
+          type: "string",
+          description: "The resource ID to lease. Letters, digits, dot, dash, or underscore.",
+          examples: ["cm7x8y9z"],
+        },
+        tier: {
+          type: "string",
+          enum: ["hour", "day", "week"],
+          description: "Lease duration tier: hour, day, or week.",
+          examples: ["day"],
+        },
+        dryRun: {
+          type: "boolean",
+          description: "When true, quote and list the steps without paying or writing on-chain.",
+        },
+        maxAutoPayUsdc: {
+          type: "string",
+          description:
+            "Maximum automatic payment in USDC for this call. Required when the price exceeds MINDVAULT_MAX_AUTO_PAY_USDC; must be at least the quoted price.",
+          examples: ["25.00"],
+        },
+        confirmMainnet: {
+          type: "boolean",
+          description:
+            "Required on mainnet (or set MINDVAULT_ALLOW_MAINNET=1). Confirms this payment on the public Stellar network.",
+        },
+        confirmPaid: { ...CONFIRM_PAID_PROPERTY },
+      },
+      required: ["resourceId", "tier"],
+    },
+    outputSchema: LEASE_BUY_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+    annotations: {
+      title: "Buy Lease",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "mindvault_lease_renew",
+    description:
+      "Extend the agent wallet's active lease on a resource by paying the creator in USDC for another tier window, then recording the renewal on the vault registry contract. Fails if the lease is missing or already expired (buy a new one with mindvault_lease_buy). Spends USDC. Honours maxAutoPayUsdc, confirmMainnet, and dryRun like mindvault_lease_buy.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        resourceId: {
+          type: "string",
+          description: "The resource ID whose active lease to extend.",
+          examples: ["cm7x8y9z"],
+        },
+        tier: {
+          type: "string",
+          enum: ["hour", "day", "week"],
+          description: "Renewal window to buy: hour, day, or week.",
+          examples: ["week"],
+        },
+        dryRun: {
+          type: "boolean",
+          description:
+            "When true, check the active lease, quote the price, and list the steps without paying.",
+        },
+        maxAutoPayUsdc: {
+          type: "string",
+          description: "Maximum automatic payment in USDC for this call.",
+          examples: ["25.00"],
+        },
+        confirmMainnet: {
+          type: "boolean",
+          description: "Required on mainnet (or set MINDVAULT_ALLOW_MAINNET=1).",
+        },
+        confirmPaid: { ...CONFIRM_PAID_PROPERTY },
+      },
+      required: ["resourceId", "tier"],
+    },
+    outputSchema: LEASE_RENEW_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+    annotations: {
+      title: "Renew Lease",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "mindvault_lease_list",
+    description:
+      "List the active, unexpired access leases held by an address (defaults to the agent wallet), one page at a time. Each lease includes its tier, state, expiry ledger, and an estimated expiry time. Read-only; no payment.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        holder: {
+          type: "string",
+          description: "Optional holder address (G… key). Defaults to the active agent wallet.",
+        },
+        cursor: {
+          type: "integer",
+          minimum: 0,
+          description: "Pagination cursor from a previous nextCursor. Defaults to 0.",
+        },
+        limit: {
+          type: "integer",
+          minimum: 1,
+          maximum: 20,
+          description: "Maximum leases per page (capped at 20). Defaults to 20.",
+        },
+      },
+    },
+    outputSchema: LEASE_LIST_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+    annotations: {
+      title: "List Leases",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "mindvault_refund_inspect",
+    description:
+      "Inspect the refund position of a settled payment receipt: the amount paid, the amount already refunded, the remaining refundable balance, the refund deadline ledger, and whether the creator refund window is open. Pass refundId to also read one prior refund. Read-only; no payment.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        paymentReceiptId: {
+          type: "string",
+          description: "The payment receipt ID to inspect.",
+          examples: ["rcpt-0001"],
+        },
+        refundId: {
+          type: "string",
+          description: "Optional refund ID to look up one prior refund.",
+        },
+      },
+      required: ["paymentReceiptId"],
+    },
+    outputSchema: REFUND_INSPECT_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+    annotations: {
+      title: "Inspect Refund",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "mindvault_refund_record",
+    description:
+      "Refund part or all of a settled payment: preflight the remaining refundable balance and refund window, transfer USDC from the active wallet to the recipient, then record the refund on the vault registry. mode 'creator' requires the window to be open and the wallet to be the creator; mode 'admin' bypasses the window and requires the wallet to be the registry admin. The reason is hashed and echoed in the output; it is not stored on-chain. Spends USDC. Pass dryRun: true to preview.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        paymentReceiptId: {
+          type: "string",
+          description: "The settled payment receipt ID to refund.",
+          examples: ["rcpt-0001"],
+        },
+        amount: {
+          type: "string",
+          description: "Refund amount in USDC. Must not exceed the remaining refundable balance.",
+          examples: ["1.50"],
+        },
+        recipient: {
+          type: "string",
+          description:
+            "Stellar address (G… key) that receives the refund, usually the original payer.",
+        },
+        reason: {
+          type: "string",
+          description: "Free-text refund reason. Hashed with SHA-256 and echoed in the output.",
+          maxLength: 256,
+        },
+        mode: {
+          type: "string",
+          enum: ["creator", "admin"],
+          description:
+            "creator (default): inside the window, by the creator. admin: override, by the registry admin.",
+        },
+        refundId: {
+          type: "string",
+          description:
+            "Optional refund ID. Defaults to a deterministic ID derived from the refund inputs.",
+        },
+        dryRun: {
+          type: "boolean",
+          description:
+            "When true, run the preflight and list the steps without transferring or recording.",
+        },
+        maxAutoPayUsdc: {
+          type: "string",
+          description:
+            "Maximum automatic payment in USDC for this call. Required when the refund exceeds MINDVAULT_MAX_AUTO_PAY_USDC.",
+        },
+        confirmMainnet: {
+          type: "boolean",
+          description: "Required on mainnet (or set MINDVAULT_ALLOW_MAINNET=1).",
+        },
+        confirmPaid: { ...CONFIRM_PAID_PROPERTY },
+      },
+      required: ["paymentReceiptId", "amount", "recipient", "reason"],
+    },
+    outputSchema: REFUND_RECORD_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+    annotations: {
+      title: "Record Refund",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "mindvault_governance_status",
+    description:
+      "One-call registry governance snapshot for operators: the admin and recovery admin, any pending admin nomination with its expiry countdown, pause state (indefinite or until a time), and every role inventory (admin, verifier, moderator, settler). Read-only; no payment.",
+    inputSchema: { type: "object", properties: {} },
+    outputSchema: GOVERNANCE_STATUS_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+    annotations: {
+      title: "Governance Status",
+      readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "mindvault_pause_schedule",
+    description:
+      "Schedule or clear a payments pause on the vault registry. action 'pause_until' pauses until the given time (until: ISO 8601 or Unix seconds); 'pause_indefinitely' pauses until unpaused; 'unpause' clears any pause. Admin-only: the active wallet must be the registry admin, or the call is refused before signing. On mainnet, pass confirmMainnet: true. Pass dryRun: true to preview.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        action: {
+          type: "string",
+          enum: ["pause_until", "pause_indefinitely", "unpause"],
+          description: "What to do to the payments pause.",
+          examples: ["pause_until"],
+        },
+        until: {
+          type: "string",
+          description:
+            "Required for pause_until: ISO 8601 timestamp or Unix seconds, in the future.",
+          examples: ["2026-12-31T00:00:00Z"],
+        },
+        dryRun: {
+          type: "boolean",
+          description: "When true, verify the admin wallet and show the change without signing.",
+        },
+        confirmMainnet: {
+          type: "boolean",
+          description: "Required on mainnet (or set MINDVAULT_ALLOW_MAINNET=1).",
+        },
+      },
+      required: ["action"],
+    },
+    outputSchema: GOVERNANCE_WRITE_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+    annotations: {
+      title: "Schedule Payments Pause",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
+    },
+  },
+  {
+    name: "mindvault_admin_nomination_cancel",
+    description:
+      "Cancel the pending registry admin nomination. Refused if there is no pending nomination, or if the active wallet is not the current registry admin. On mainnet, pass confirmMainnet: true. Pass dryRun: true to preview the cancellation.",
+    inputSchema: {
+      type: "object",
+      properties: {
+        dryRun: {
+          type: "boolean",
+          description: "When true, show the nominee that would be cancelled without signing.",
+        },
+        confirmMainnet: {
+          type: "boolean",
+          description: "Required on mainnet (or set MINDVAULT_ALLOW_MAINNET=1).",
+        },
+      },
+    },
+    outputSchema: GOVERNANCE_WRITE_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+    annotations: {
+      title: "Cancel Admin Nomination",
+      readOnlyHint: false,
+      destructiveHint: true,
+      idempotentHint: false,
+      openWorldHint: true,
     },
   },
   {
@@ -1957,6 +2343,28 @@ export const TOOL_DEFINITIONS: ToolDefinition[] = [
     annotations: {
       title: "Purchase Status",
       readOnlyHint: true,
+      destructiveHint: false,
+      idempotentHint: true,
+    },
+  },
+  {
+    name: "mindvault_reconcile_purchases",
+    description:
+      "Reconcile purchases for the active wallet across three sources: the local receipt store, the MindVault server buyer payment history, and on-chain purchase receipt anchors. Returns counts and exact item lists for matched, missingLocal, missingOnChain, amountMismatch, localOnly and on-chain lookup errors. Read-only by default; pass repairLocal: true to backfill local receipts for server-confirmed payments (idempotent, written under the state lock).",
+    inputSchema: {
+      type: "object",
+      properties: {
+        repairLocal: {
+          type: "boolean",
+          description: "Backfill local receipts for server-confirmed payments that are missing locally. Defaults to false.",
+          examples: [true],
+        },
+      },
+    },
+    outputSchema: PURCHASE_RECONCILE_OUTPUT_SCHEMA as unknown as Record<string, unknown>,
+    annotations: {
+      title: "Reconcile Purchases",
+      readOnlyHint: false,
       destructiveHint: false,
       idempotentHint: true,
     },

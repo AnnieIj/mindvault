@@ -80,7 +80,7 @@ describe("CatalogSearch", () => {
   it("calls onReset when the reset action is clicked", async () => {
     const { onReset } = renderComponent({ search: "draft" });
 
-    await userEvent.click(screen.getByRole("button", { name: "Clear filters" }));
+    await userEvent.click(screen.getByRole("button", { name: "Clear all filters" }));
 
     expect(onReset).toHaveBeenCalledTimes(1);
   });
@@ -88,13 +88,13 @@ describe("CatalogSearch", () => {
   it("hides the reset action when there are no active filters", () => {
     renderComponent();
 
-    expect(screen.queryByRole("button", { name: "Clear filters" })).not.toBeInTheDocument();
+    expect(screen.queryByRole("button", { name: "Clear all filters" })).not.toBeInTheDocument();
   });
 
   it("shows the reset action once a filter is active", () => {
     renderComponent({ resourceType: "link" });
 
-    expect(screen.getByRole("button", { name: "Clear filters" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Clear all filters" })).toBeInTheDocument();
   });
 
   it("exposes accessible labels for all filter controls", () => {
@@ -265,5 +265,95 @@ describe("CatalogSearch – keyboard navigation", () => {
     expect(options[0]).toHaveAttribute("tabindex", "0");
     // Non-active items should have tabIndex=-1
     expect(options[1]).toHaveAttribute("tabindex", "-1");
+  });
+});
+
+describe("CatalogSearch – keyboard shortcuts", () => {
+  it("focuses the search box when / is pressed outside a text field", async () => {
+    renderComponent();
+    const input = screen.getByLabelText("Search resources");
+    expect(input).not.toHaveFocus();
+
+    await userEvent.keyboard("/");
+
+    expect(input).toHaveFocus();
+  });
+
+  it("does not hijack / while typing in another text field", async () => {
+    renderComponent();
+    const tag = screen.getByLabelText("Filter by tag");
+    tag.focus();
+
+    await userEvent.keyboard("/");
+
+    expect(screen.getByLabelText("Search resources")).not.toHaveFocus();
+    expect(tag).toHaveFocus();
+  });
+
+  it("focuses the search box on Ctrl+K", async () => {
+    renderComponent();
+
+    await userEvent.keyboard("{Control>}k{/Control}");
+
+    expect(screen.getByLabelText("Search resources")).toHaveFocus();
+  });
+
+  it("clears the query on Escape", async () => {
+    const { onChange } = renderComponent({ search: "draft" });
+    const input = screen.getByLabelText("Search resources");
+    input.focus();
+
+    await userEvent.keyboard("{Escape}");
+    expect(onChange).toHaveBeenCalledWith({ search: "" });
+  });
+});
+
+describe("CatalogSearch – active filter chips", () => {
+  it("renders no chip list when no filters are active", () => {
+    renderComponent();
+    expect(screen.queryByRole("list", { name: "Active filters" })).not.toBeInTheDocument();
+  });
+
+  it("renders a removable chip for each active filter", () => {
+    renderComponent({
+      tag: "ai",
+      resourceType: "file",
+      verificationStatus: "verified",
+      minPrice: "1",
+      maxPrice: "5",
+    });
+
+    expect(screen.getByRole("button", { name: "Remove Tag: ai filter" })).toBeInTheDocument();
+    expect(screen.getByRole("button", { name: "Remove Type: File filter" })).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Remove Status: Verified filter" }),
+    ).toBeInTheDocument();
+    expect(
+      screen.getByRole("button", { name: "Remove Price: 1–5 USDC filter" }),
+    ).toBeInTheDocument();
+  });
+
+  it("removing the type chip resets resource type to all", async () => {
+    const { onChange } = renderComponent({ resourceType: "link" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove Type: Link filter" }));
+
+    expect(onChange).toHaveBeenCalledWith({ resourceType: "all" });
+  });
+
+  it("removing the price chip clears both price bounds", async () => {
+    const { onChange } = renderComponent({ minPrice: "2", maxPrice: "9" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove Price: 2–9 USDC filter" }));
+
+    expect(onChange).toHaveBeenCalledWith({ minPrice: "", maxPrice: "" });
+  });
+
+  it("removing the tag chip clears the tag", async () => {
+    const { onChange } = renderComponent({ tag: "ai" });
+
+    await userEvent.click(screen.getByRole("button", { name: "Remove Tag: ai filter" }));
+
+    expect(onChange).toHaveBeenCalledWith({ tag: "" });
   });
 });

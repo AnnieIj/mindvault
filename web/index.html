@@ -36,6 +36,19 @@
     <!-- Favicon -->
     <link rel="icon" href="/icon.svg" type="image/svg+xml" />
     <link rel="apple-touch-icon" href="/icon.svg" />
+
+    <!-- Pre-hydration theme script: applies dark class before first paint to prevent FOUC -->
+    <script>
+      (function () {
+        try {
+          var stored = localStorage.getItem("mindvault-theme");
+          var prefersDark = window.matchMedia("(prefers-color-scheme: dark)").matches;
+          if (stored === "dark" || (!stored && prefersDark)) {
+            document.documentElement.classList.add("dark");
+          }
+        } catch (_) {}
+      })();
+    </script>
   </head>
   <body>
     <div id="root"></div>

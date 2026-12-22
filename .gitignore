@@ -29,3 +29,7 @@ packages/registry-client/.cjs-build-tmp/
 .DS_Store
 .vercel
 .idea/
+
+# Playwright output
+web/e2e-report/
+web/test-results/

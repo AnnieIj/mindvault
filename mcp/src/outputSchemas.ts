@@ -1028,3 +1028,226 @@ export const PORTFOLIO_HEALTH_OUTPUT_SCHEMA = {
     "profiles",
   ],
 } as const;
+
+const LEASE_RENEW_SUCCESS_SCHEMA = {
+  type: "object",
+  properties: {
+    status: { type: "string", const: "success" },
+    operation: { type: "string", const: "renew-lease" },
+    resourceId: { type: "string" },
+    tier: { type: "string", enum: ["hour", "day", "week"] },
+    holder: { type: "string" },
+    priceUsdc: { type: "string" },
+    paymentTxHash: { type: "string" },
+    paymentExplorerUrl: { type: ["string", "null"] },
+    lease: LEASE_VIEW_SCHEMA,
+    expiresAtEstimate: { type: ["string", "null"] },
+  },
+  required: ["status", "operation", "resourceId", "tier", "priceUsdc", "paymentTxHash", "lease"],
+} as const;
+
+export const LEASE_QUOTE_OUTPUT_SCHEMA = {
+  type: "object",
+  oneOf: [
+    {
+      type: "object",
+      properties: {
+        status: { type: "string", const: "success" },
+        source: { type: "string" },
+        resourceId: { type: "string" },
+        tier: { type: "string", enum: ["hour", "day", "week"] },
+        creator: { type: "string" },
+        priceStroops: { type: "string" },
+        priceUsdc: { type: "string" },
+        durationLedgers: { type: "integer" },
+        network: { type: "string" },
+        contract: { type: "string" },
+        usdcContract: { type: "string" },
+        next: { type: "string" },
+      },
+      required: ["status", "resourceId", "tier", "priceStroops", "priceUsdc", "durationLedgers"],
+    },
+    TEXT_RESULT_SCHEMA,
+  ],
+} as const;
+
+export const LEASE_RENEW_OUTPUT_SCHEMA = {
+  type: "object",
+  oneOf: [LEASE_RENEW_SUCCESS_SCHEMA, DRY_RUN_SCHEMA, TEXT_RESULT_SCHEMA],
+} as const;
+
+export const LEASE_LIST_OUTPUT_SCHEMA = {
+  type: "object",
+  oneOf: [
+    {
+      type: "object",
+      properties: {
+        status: { type: "string", const: "success" },
+        source: { type: "string" },
+        holder: { type: "string" },
+        contract: { type: "string" },
+        network: { type: "string" },
+        currentLedger: { type: ["integer", "null"] },
+        leases: {
+          type: "array",
+          items: {
+            ...LEASE_VIEW_SCHEMA,
+            properties: {
+              ...LEASE_VIEW_SCHEMA.properties,
+              active: { type: "boolean" },
+              expiresAtEstimate: { type: ["string", "null"] },
+            },
+          },
+        },
+        nextCursor: { type: ["integer", "null"] },
+      },
+      required: ["status", "holder", "leases", "nextCursor"],
+    },
+    TEXT_RESULT_SCHEMA,
+  ],
+} as const;
+
+export const REFUND_INSPECT_OUTPUT_SCHEMA = {
+  type: "object",
+  oneOf: [
+    {
+      type: "object",
+      properties: {
+        status: { type: "string", const: "success" },
+        source: { type: "string" },
+        paymentReceiptId: { type: "string" },
+        resourceId: { type: "string" },
+        payer: { type: "string" },
+        paymentState: { type: "string" },
+        amountUsdc: { type: "string" },
+        refundedUsdc: { type: "string" },
+        remainingRefundableUsdc: { type: "string" },
+        refundDeadlineLedger: { type: ["integer", "null"] },
+        currentLedger: { type: ["integer", "null"] },
+        refundWindow: { type: "string", enum: ["open", "closed", "unknown"] },
+        deadlineError: { type: ["string", "null"] },
+        refund: { type: ["object", "null"] },
+        refundLookupError: { type: ["string", "null"] },
+        contract: { type: "string" },
+        network: { type: "string" },
+      },
+      required: ["status", "paymentReceiptId", "remainingRefundableUsdc", "refundWindow"],
+    },
+    TEXT_RESULT_SCHEMA,
+  ],
+} as const;
+
+export const REFUND_RECORD_OUTPUT_SCHEMA = {
+  type: "object",
+  oneOf: [
+    {
+      type: "object",
+      properties: {
+        status: { type: "string", const: "success" },
+        operation: { type: "string", const: "refund-record" },
+        mode: { type: "string", enum: ["creator", "admin"] },
+        refundId: { type: "string" },
+        paymentReceiptId: { type: "string" },
+        resourceId: { type: "string" },
+        recipient: { type: "string" },
+        amountUsdc: { type: "string" },
+        refundTxHash: { type: "string" },
+        refundExplorerUrl: { type: ["string", "null"] },
+        reasonHash: { type: "string" },
+        reasonStoredOnChain: { type: "boolean", const: false },
+        remainingAfterUsdc: { type: "string" },
+        network: { type: "string" },
+      },
+      required: [
+        "status",
+        "operation",
+        "mode",
+        "refundId",
+        "amountUsdc",
+        "refundTxHash",
+        "reasonHash",
+      ],
+    },
+    DRY_RUN_SCHEMA,
+    TEXT_RESULT_SCHEMA,
+  ],
+} as const;
+
+export const GOVERNANCE_STATUS_OUTPUT_SCHEMA = {
+  type: "object",
+  oneOf: [
+    {
+      type: "object",
+      properties: {
+        status: { type: "string", const: "success" },
+        source: { type: "string" },
+        contract: { type: "string" },
+        network: { type: "string" },
+        currentLedger: { type: ["integer", "null"] },
+        admin: { type: ["string", "null"] },
+        recoveryAdmin: { type: ["string", "null"] },
+        pendingAdmin: {
+          type: ["object", "null"],
+          properties: {
+            address: { type: "string" },
+            expiryLedger: { type: ["integer", "null"] },
+            expiresInLedgers: { type: ["integer", "null"] },
+            expiresAtEstimate: { type: ["string", "null"] },
+          },
+          required: ["address"],
+        },
+        pause: {
+          type: "object",
+          properties: {
+            paused: { type: "boolean" },
+            paymentsPaused: { type: "boolean" },
+            pauseUntil: { type: ["integer", "null"] },
+            pauseUntilIso: { type: ["string", "null"] },
+            indefinite: { type: "boolean" },
+            remainingSeconds: { type: ["integer", "null"] },
+          },
+          required: ["paused", "paymentsPaused"],
+        },
+        roles: {
+          type: "object",
+          additionalProperties: {
+            type: "object",
+            properties: {
+              members: { type: "array", items: { type: "string" } },
+              complete: { type: "boolean" },
+            },
+            required: ["members", "complete"],
+          },
+        },
+        contractNote: { type: "string" },
+      },
+      required: ["status", "pause", "roles"],
+    },
+    TEXT_RESULT_SCHEMA,
+  ],
+} as const;
+
+export const GOVERNANCE_WRITE_OUTPUT_SCHEMA = {
+  type: "object",
+  oneOf: [
+    {
+      type: "object",
+      properties: {
+        status: { type: "string", const: "success" },
+        operation: { type: "string" },
+        adminWallet: { type: "string" },
+      },
+      required: ["status", "operation", "adminWallet"],
+    },
+    {
+      type: "object",
+      properties: {
+        mode: { type: "string", const: "dry-run" },
+        operation: { type: "string" },
+        preview: { type: "object" },
+      },
+      required: ["mode", "operation", "preview"],
+    },
+    TEXT_RESULT_SCHEMA,
+  ],
+} as const;

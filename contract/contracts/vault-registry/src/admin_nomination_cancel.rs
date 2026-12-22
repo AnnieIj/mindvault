@@ -6,7 +6,7 @@
 //! cancelled nominee can no longer accept. `PendingAdminNotSet` is reused for
 //! "nothing to cancel" because the error enum is full.
 
-use soroban_sdk::{symbol_short, Address, Env};
+use soroban_sdk::{Address, Env};
 
 use crate::{DataKey, Error};
 
@@ -31,6 +31,6 @@ pub(crate) fn cancel(env: &Env) -> Result<(), Error> {
     env.storage()
         .instance()
         .remove(&DataKey::PendingAdminNominatedAt);
-    env.events().publish((symbol_short!("nomcancel"),), pending);
+    env.events().publish((crate::events::TOPIC_NOMCANCEL,), pending);
     Ok(())
 }

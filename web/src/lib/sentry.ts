@@ -71,3 +71,27 @@ export function initSentry(): void {
     },
   });
 }
+
+/**
+ * Reports an error to Sentry with structured context. Safe to call when Sentry
+ * is not initialized (the SDK becomes a no-op), so callers never need to guard.
+ */
+export function captureException(
+  error: unknown,
+  context: {
+    incidentId?: string;
+    componentStack?: string | null;
+    tags?: Record<string, string>;
+  } = {},
+): void {
+  Sentry.withScope((scope) => {
+    if (context.incidentId) scope.setTag("incident_id", context.incidentId);
+    for (const [key, value] of Object.entries(context.tags ?? {})) {
+      scope.setTag(key, value);
+    }
+    if (context.componentStack) {
+      scope.setContext("react", { componentStack: context.componentStack });
+    }
+    Sentry.captureException(error);
+  });
+}

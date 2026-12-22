@@ -158,11 +158,7 @@ function writeCacheEntry(key: string, entry: CatalogCacheEntry): void {
   }
 }
 
-function readCacheEntry(
-  key: string,
-  nowMs: number,
-  maxAgeMs: number,
-): CatalogCacheEntry | null {
+function readCacheEntry(key: string, nowMs: number, maxAgeMs: number): CatalogCacheEntry | null {
   const storage = getStorage();
   if (!storage) return null;
 
@@ -239,4 +235,19 @@ export async function fetchCatalogWithCache(
     }
     throw err;
   }
+}
+
+/**
+ * Removes every cached catalog entry from sessionStorage. Used by recovery
+ * flows (e.g. the ErrorBoundary) to purge possibly corrupted cache state.
+ * Returns the number of entries removed.
+ */
+export function clearCatalogCache(): number {
+  const storage = getStorage();
+  if (!storage) return 0;
+  const keys = listCatalogKeys(storage);
+  for (const key of keys) {
+    safeRemove(storage, key);
+  }
+  return keys.length;
 }

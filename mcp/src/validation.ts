@@ -283,6 +283,11 @@ export const TOOL_ARGUMENT_SPECS: Record<string, ToolArgumentSpec> = {
     confirmMainnet: CONFIRM_MAINNET,
   },
   mindvault_wallet_info: {},
+  mindvault_wallet_lock: {},
+  mindvault_policy_status: {},
+  mindvault_wallet_unlock: {
+    passphrase: { kind: "string", maxLength: 1024 },
+  },
   mindvault_use_profile: { name: { ...PROFILE_NAME, required: true } },
   mindvault_switch_network_profile: {
     name: { ...PROFILE_NAME, required: true },
@@ -347,6 +352,9 @@ export const TOOL_ARGUMENT_SPECS: Record<string, ToolArgumentSpec> = {
   mindvault_purchase_status: {
     idempotencyKey: { ...IDEMPOTENCY_KEY, required: true },
   },
+  mindvault_reconcile_purchases: {
+    repairLocal: { kind: "flag" },
+  },
   mindvault_export_receipts: {
     format: { kind: "enum", values: ["json", "csv", "ndjson"] },
     resourceId: { ...RESOURCE_ID, required: false },
@@ -372,6 +380,62 @@ export const TOOL_ARGUMENT_SPECS: Record<string, ToolArgumentSpec> = {
   mindvault_lease_status: {
     resourceId: RESOURCE_ID,
     holder: STELLAR_ADDRESS,
+  },
+  mindvault_lease_quote: {
+    resourceId: RESOURCE_ID,
+    tier: { kind: "enum", required: true, values: ["hour", "day", "week"] },
+  },
+  mindvault_lease_buy: {
+    resourceId: RESOURCE_ID,
+    tier: { kind: "enum", required: true, values: ["hour", "day", "week"] },
+    dryRun: DRY_RUN,
+    maxAutoPayUsdc: { kind: "string", maxLength: 32 },
+    confirmMainnet: CONFIRM_MAINNET,
+    confirmPaid: CONFIRM_PAID,
+  },
+  mindvault_lease_renew: {
+    resourceId: RESOURCE_ID,
+    tier: { kind: "enum", required: true, values: ["hour", "day", "week"] },
+    dryRun: DRY_RUN,
+    maxAutoPayUsdc: { kind: "string", maxLength: 32 },
+    confirmMainnet: CONFIRM_MAINNET,
+    confirmPaid: CONFIRM_PAID,
+  },
+  mindvault_refund_inspect: {
+    paymentReceiptId: { kind: "string", required: true, maxLength: 64 },
+    refundId: { kind: "string", maxLength: 64 },
+  },
+  mindvault_refund_record: {
+    paymentReceiptId: { kind: "string", required: true, maxLength: 64 },
+    amount: { kind: "string", required: true, maxLength: 32 },
+    recipient: STELLAR_ADDRESS,
+    reason: { kind: "string", required: true, maxLength: 256 },
+    mode: { kind: "enum", values: ["creator", "admin"] },
+    refundId: { kind: "string", maxLength: 64 },
+    dryRun: DRY_RUN,
+    maxAutoPayUsdc: { kind: "string", maxLength: 32 },
+    confirmMainnet: CONFIRM_MAINNET,
+    confirmPaid: CONFIRM_PAID,
+  },
+  mindvault_governance_status: {},
+  mindvault_pause_schedule: {
+    action: {
+      kind: "enum",
+      required: true,
+      values: ["pause_until", "pause_indefinitely", "unpause"],
+    },
+    until: { kind: "string", maxLength: 40 },
+    dryRun: DRY_RUN,
+    confirmMainnet: CONFIRM_MAINNET,
+  },
+  mindvault_admin_nomination_cancel: {
+    dryRun: DRY_RUN,
+    confirmMainnet: CONFIRM_MAINNET,
+  },
+  mindvault_lease_list: {
+    holder: STELLAR_ADDRESS,
+    cursor: { kind: "integer", min: 0 },
+    limit: { kind: "integer", min: 1, max: 20 },
   },
   mindvault_agent_status: {},
   mindvault_registry_info: {},
@@ -1023,6 +1087,65 @@ function validateHash(
 export type ValidatedArgs = Record<string, string | boolean | string[] | number>;
 
 /**
+ * Unknown-argument issues for a call: every key the spec does not recognise.
+ * Shared by full validation and the dry-run path (#432), so a misspelled key
+ * is rejected the same way whichever path the call takes.
+ */
+function unknownArgumentIssues(
+  tool: string,
+  spec: ToolArgumentSpec,
+  provided: Record<string, unknown>,
+): ValidationIssue[] {
+  const known = new Set(Object.keys(spec));
+  const accepted = Object.keys(spec);
+  const issues: ValidationIssue[] = [];
+  for (const field of Object.keys(provided)) {
+    if (known.has(field)) continue;
+    issues.push({
+      field,
+      code: "unknown_argument",
+      message:
+        `${field} is not a recognized argument for ${tool}. ` +
+        (accepted.length > 0
+          ? `Accepted arguments: ${accepted.join(", ")}.`
+          : "This tool takes no arguments."),
+    });
+  }
+  return issues;
+}
+
+/**
+ * Reject unknown argument names without validating the rest of the call (#432).
+ *
+ * Used for dry-run calls, which skip full validation so that an incomplete
+ * preview can still run. A misspelled key on a dry run would otherwise be
+ * ignored and the preview would not match the real call it is meant to check.
+ *
+ * @throws {ToolValidationError} when any argument name is not in the spec
+ */
+export function assertNoUnknownArguments(tool: string, rawArgs: unknown): void {
+  if (typeof rawArgs !== "object" || rawArgs === null || Array.isArray(rawArgs)) return;
+  const spec = TOOL_ARGUMENT_SPECS[tool] ?? schemaArgumentSpec(tool);
+  if (!spec) return;
+  const issues = unknownArgumentIssues(tool, spec, rawArgs as Record<string, unknown>);
+  if (issues.length > 0) throw new ToolValidationError(tool, issues);
+}
+
+/**
+ * Key-only spec built from a tool's advertised input schema (#432). Covers
+ * tools that validate their own arguments (e.g. `mindvault_publish_batch`) and
+ * have no ArgumentSpec, so their unknown keys can still be rejected.
+ */
+function schemaArgumentSpec(tool: string): ToolArgumentSpec | undefined {
+  const definition = TOOL_DEFINITIONS.find((t) => t.name === tool);
+  const properties = definition?.inputSchema?.properties;
+  if (!properties) return undefined;
+  return Object.fromEntries(
+    Object.keys(properties).map((key) => [key, { kind: "string" } as ArgumentSpec]),
+  );
+}
+
+/**
  * Validate and normalize a tool call's arguments.
  *
  * @throws {UnknownToolError}    when the tool is not part of the surface
@@ -1046,24 +1169,10 @@ export function validateToolArgs(tool: string, rawArgs: unknown): ValidatedArgs 
   }
 
   const provided = args as Record<string, unknown>;
-  const known = new Set(Object.keys(spec));
   const out: ValidatedArgs = {};
 
   // Unknown arguments first: a typo is more useful reported than ignored.
-  for (const field of Object.keys(provided)) {
-    if (!known.has(field)) {
-      const accepted = Object.keys(spec);
-      issues.push({
-        field,
-        code: "unknown_argument",
-        message:
-          `${field} is not a recognized argument for ${tool}. ` +
-          (accepted.length > 0
-            ? `Accepted arguments: ${accepted.join(", ")}.`
-            : "This tool takes no arguments."),
-      });
-    }
-  }
+  issues.push(...unknownArgumentIssues(tool, spec, provided));
 
   for (const [field, fieldSpec] of Object.entries(spec)) {
     const value = provided[field];

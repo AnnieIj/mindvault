@@ -1,0 +1,27 @@
+name: Contract formal verification
+
+# Non-blocking Kani proof run for the pure fee, royalty and refund math in
+# contract/contracts/vault-registry/src/math.rs (#415). Runs weekly and on
+# demand, never on pull requests, so it cannot block merges.
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  kani:
+    name: Kani proofs (vault-registry math)
+    runs-on: ubuntu-latest
+    continue-on-error: true
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Run Kani proof harnesses
+        uses: model-checking/kani-github-action@v1
+        with:
+          working-directory: contract
+          args: "-p vault-registry"

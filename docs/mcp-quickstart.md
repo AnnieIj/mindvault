@@ -423,3 +423,33 @@ See also: [docs/x402-payment-troubleshooting.md](x402-payment-troubleshooting.md
 ## Optional request signatures
 
 Some deployments set `REQUIRE_REQUEST_SIGNATURE=true` so publisher mutations must include `X-Timestamp` and `X-Signature` headers (HMAC-SHA256 over method, path, body, and timestamp). The MCP server signs these automatically when calling the API with your publisher key. See [request-signature.md](request-signature.md) for the full scheme.
+
+## Guided prompts (`prompts/list`, `prompts/get`)
+
+The server exposes guided workflows as MCP prompts. Call `prompts/list` to discover them and `prompts/get` with the arguments to receive a multi-turn walkthrough that names the exact tools to run.
+
+| Prompt                      | Arguments                                       | Workflow                                                                           |
+| --------------------------- | ----------------------------------------------- | ---------------------------------------------------------------------------------- |
+| `publish`                   | `title`, `price`, `externalUrl`, `description?` | Wallet setup → publisher registration → publish → status → listing check           |
+| `buy`                       | `resourceId`                                    | Wallet setup → balance → preview → buy → purchase history                          |
+| `safe_resource_purchase`    | `resourceId`, `maxPriceUsdc?`                   | Search → provenance → balance and `dryRun` quote → buy, stopping above the ceiling |
+| `creator_publish_checklist` | `title`, `price`, `externalUrl`, `description?` | Dry-run validation → funds and URL check → publish template → publish → status     |
+| `incident_triage`           | `incidentId?` (`mv-…`)                          | Registry health → debug bundle → support bundle for the incident                   |
+
+Arguments are validated strictly. A missing required argument, an unknown argument, a non-decimal `price` or `maxPriceUsdc`, a non-http(s) `externalUrl`, or a malformed `incidentId` returns an error instead of a prompt.
+
+The tool names in every prompt are checked against `mcp/src/tools.ts` by `mcp/src/promptsLibrary.test.ts`, so a renamed or removed tool fails the test suite.
+
+## Resources and subscriptions (`resources/templates/list`, `resources/read`, `resources/subscribe`)
+
+Besides tools, the server exposes vault data as MCP resources:
+
+| URI                           | Contents                                                                             |
+| ----------------------------- | ------------------------------------------------------------------------------------ |
+| `mindvault://resource/{id}`   | Public metadata for one catalog entry (listed as a template).                        |
+| `mindvault://wallet/active`   | Public key and balances of the active wallet. Secret keys are never included.        |
+| `mindvault://receipts/recent` | The 20 most recent local purchase receipts (no profile names or receipt references). |
+| `mindvault://catalog/summary` | Catalog count, verified count, and a sample of ten entries.                          |
+| `mindvault://server/metadata` | Network, registry contract, and tool capability version.                             |
+
+Subscribe to a catalog URI with `resources/subscribe`. The server re-reads it every `MINDVAULT_RESOURCE_WATCH_MS` milliseconds (default 30000, minimum 5000) and sends `notifications/resources/updated` when its title, description, price, verification status, listing, or type changes. `mindvault_subscribe_resource` sends the same notification when it detects a price, verification, or listing change.

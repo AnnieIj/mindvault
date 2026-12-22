@@ -7,6 +7,7 @@
  */
 
 import { BASE_URL, jsonFetch } from "./runtime.js";
+import { resourceUri } from "./resourceUris.js";
 import {
   pollResourceSubscription,
   type ResourceSubscriptionPollResult,
@@ -104,6 +105,12 @@ export type ResourceSubscriptionOptions = {
   intervalMs: number;
   sleep: (ms: number) => Promise<void>;
   now?: () => number;
+  /**
+   * Called with the resource URI when a price, verification status or listing
+   * change is detected, so the MCP client gets `notifications/resources/updated`
+   * (#426). A failing callback does not stop polling.
+   */
+  onResourceUpdated?: (uri: string) => Promise<void> | void;
 };
 
 export type ResourceProgressReporter = (
@@ -174,6 +181,11 @@ export async function subscribeResource(
           .map((c) => `${c.field}: ${c.oldValue} → ${c.newValue}`)
           .join(", ");
         await report(`Changes detected: ${changeMessages}`);
+        try {
+          await opts.onResourceUpdated?.(resourceUri(opts.resourceId));
+        } catch {
+          // A failed notification must not end the subscription.
+        }
       } else {
         await report(`No changes detected (poll ${fetchCount})`);
       }
